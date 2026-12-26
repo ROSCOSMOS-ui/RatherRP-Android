@@ -1738,6 +1738,7 @@ void MainWindow::onWorldLoaded() {
     pl->multSpeed(1.f);
   lastTick = Application::tickCount();
   spawnCurtainUntil = lastTick + 2800;
+  spawnCurtainUntil = lastTick + 2800;
   player.clearFocus();
   GameMusic::inst().stopMusic();
   }
