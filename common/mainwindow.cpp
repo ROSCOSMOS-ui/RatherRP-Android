@@ -245,6 +245,17 @@ void MainWindow::paintEvent(PaintEvent& event) {
     world->globalFx()->scrBlend(p,Rect(0,0,w(),h()));
     }
 
+  if(st==Gothic::LoadState::Idle && spawnCurtainUntil>0 && Application::tickCount() < spawnCurtainUntil) {
+    if(ratherLoading.isEmpty()) {
+      auto pm = TouchAsset::pixmap("rather_loading.png");
+      if(!pm.isEmpty()) ratherLoading = Resources::loadTexture(pm);
+    }
+    if(!ratherLoading.isEmpty()) {
+      p.setBrush(Brush(ratherLoading,Painter::NoBlend));
+      p.drawRect(0,0,this->w(),this->h(),0,0,ratherLoading.w(),ratherLoading.h());
+    }
+    return;
+  }
   if(st!=Gothic::LoadState::Idle && st!=Gothic::LoadState::Finalize) {
     if(st==Gothic::LoadState::Saving) {
       drawSaving(p);
@@ -791,8 +802,7 @@ void MainWindow::focusEvent(FocusEvent &event) {
 #endif
 #ifdef __ANDROID__
   // the game in the background waits for the player: the sound (effects and music) must not go on meanwhile
-  if(!event.in && AndroidInput::preferences().background!=0)
-    Gothic::inst().setSoundOutputPaused(true);
+  // Keep sound running when chat/dialog opens
   if(event.in)
     Gothic::inst().setSoundOutputPaused(false);
 #endif
@@ -1727,6 +1737,7 @@ void MainWindow::onWorldLoaded() {
   if(auto pl = Gothic::inst().player())
     pl->multSpeed(1.f);
   lastTick = Application::tickCount();
+  spawnCurtainUntil = lastTick + 2800;
   player.clearFocus();
   GameMusic::inst().stopMusic();
   }
@@ -2225,6 +2236,7 @@ void MainWindow::updateMobileAvailability() {
 
   uint64_t allowed = keyMask(Key::Escape);
   const auto mode  = mobileContext();
+  ModMenu::setHudVisible(mode==Mobile::Mode::Game && Application::tickCount()>=spawnCurtainUntil);
 
   // a dead player: no button of the speed, a button that loads the newest save instead
   const auto* dead = Gothic::inst().player();

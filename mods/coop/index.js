@@ -49,7 +49,7 @@ const clientSync = new ClientSync(env);
 function chatPush(text, color) {
   try {
     if (typeof ui !== "undefined" && typeof ui.chatPush === "function") {
-      ui.chatPush(String(text), color || "#d8e0dc");
+      ui.chatPush(String(text));
       return;
     }
   } catch (_) {}

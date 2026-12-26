@@ -21,6 +21,8 @@ using namespace Tempest;
 struct RatherNametag { std::string name; float x, y, z; };
 static std::mutex sNametagMtx;
 static std::vector<RatherNametag> sNametags;
+static bool sHudVisible = true;
+void ModMenu::setHudVisible(bool v) { sHudVisible = v; }
 
 void ModMenu::setNametags(const std::string& data) {
   std::vector<RatherNametag> next;
