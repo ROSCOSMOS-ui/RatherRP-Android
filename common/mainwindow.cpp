@@ -1730,6 +1730,7 @@ void MainWindow::onWorldLoaded() {
     pl->multSpeed(1.f);
   lastTick = Application::tickCount();
   player.clearFocus();
+  GameMusic::inst().stopMusic();
   }
 
 void MainWindow::onSessionEnding() {

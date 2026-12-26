@@ -446,19 +446,11 @@ void Gothic::setSoundOutputPaused(bool paused) {
   return instance->inventoryOrder;
   }
 
-void Gothic::pushPause() {
-  // Rather RP: never pause
-  return;
-  pauseSum++;
-  }
+void Gothic::pushPause() { return; }
 
-void Gothic::popPause() {
-  pauseSum--;
-  }
+void Gothic::popPause() { return; }
 
-bool Gothic::isPause() const {
-  return pauseSum;
-  }
+bool Gothic::isPause() const { return false; }
 
 bool Gothic::isMarvinEnabled() const {
   return isMarvin;
