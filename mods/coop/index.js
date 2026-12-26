@@ -89,5 +89,23 @@ if (typeof events !== "undefined" && typeof events.on === "function") {
   });
 }
 if (typeof ui !== "undefined" && typeof ui.chatPush === "function") {
-  ui.chatPush("[Rather RP] Чат активирован. Нажми сюда, чтобы написать.");
+  ui.chatPush("Подключено, нажмите на чат чтобы открыть!");
+}
+
+
+// === Rather RP Offline / Kick Guard ===
+let __ratherKickGuard = 0;
+if (typeof timers !== "undefined" && typeof timers.setInterval === "function") {
+  timers.setInterval(() => {
+    const connected = (typeof netConnected !== "undefined" && netConnected) ||
+                      (typeof sock !== "undefined" && sock !== null && typeof authed !== "undefined" && authed);
+    if (connected) {
+      __ratherKickGuard = 0;
+      return;
+    }
+    __ratherKickGuard++;
+    if (__ratherKickGuard === 2 && typeof ui !== "undefined" && typeof ui.kick === "function") {
+      ui.kick("Нет соединения", "Сервер Rather недоступен или отсутствует подключение к интернету.");
+    }
+  }, 4000);
 }

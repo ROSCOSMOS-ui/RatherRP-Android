@@ -10,6 +10,7 @@
 
 #include "gothic.h"
 #include "scripting/modhost.h"
+#include "utils/haptics.h"
 
 using namespace Tempest;
 
@@ -79,6 +80,10 @@ void ModMenu::toggle() {
 void ModMenu::openChat() {
   if(active || !Gothic::inst().isInGame())
     return;
+#ifdef __ANDROID__
+  RatherBridge::openChat();
+  return;
+#endif
   chatOpen       = true;
   focusChatInput = true;
   setVisible(true);
@@ -95,6 +100,11 @@ void ModMenu::closeChat() {
   }
 
 void ModMenu::refresh() {
+  for(const auto& msg : RatherBridge::drainChat()) {
+    Scripting::ModHost::inst().emit("chat:send", [msg](JSContext* ctx) {
+      return JS_NewString(ctx, msg.c_str());
+      });
+    }
   const bool showHud = Gothic::inst().isInGame() && !Gothic::inst().isPause();
   const bool need    = active || chatOpen || showHud;
   if(isVisible()!=need)
@@ -122,11 +132,12 @@ void ModMenu::drawChatHud() {
   if(!chatOpen)
     flags |= ImGuiWindowFlags_NoInputs;
 
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, chatOpen ? ImVec4(0.05f,0.05f,0.07f,0.88f)
-                                                    : ImVec4(0.02f,0.02f,0.04f,0.40f));
-  ImGui::PushStyleColor(ImGuiCol_Border,   chatOpen ? ImVec4(0.88f,0.70f,0.32f,0.92f)
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, chatOpen ? ImVec4(0.07f,0.10f,0.12f,0.88f)
+                                                    : ImVec4(0.06f,0.08f,0.10f,0.44f));
+  ImGui::PushStyleColor(ImGuiCol_Border,   chatOpen ? ImVec4(0.38f,0.52f,0.50f,0.90f)
+                                                    : ImVec4(0.30f,0.40f,0.42f,0.22f))
                                                     : ImVec4(0.f,0.f,0.f,0.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.8f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f,6.f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
 
@@ -135,14 +146,14 @@ void ModMenu::drawChatHud() {
     const float inputH = chatOpen ? (ImGui::GetFrameHeightWithSpacing() + 8.f) : 0.f;
     if(ImGui::BeginChild("##chat_scroll", ImVec2(0, -inputH), false, ImGuiWindowFlags_NoBackground)) {
       if(chatLines.empty()) {
-        ImGui::TextColored(ImVec4(0.85f,0.82f,0.72f,0.75f), "Чат Rather RP — нажми сюда, чтобы написать");
+        ImGui::TextColored(ImVec4(0.66f,0.76f,0.74f,0.88f), "Подключено, нажмите на чат чтобы открыть!");
         } else {
         for(const auto& line : chatLines) {
-          ImVec4 col(0.95f,0.95f,0.96f,0.96f);
+          ImVec4 col(0.86f,0.89f,0.90f,0.96f);
           if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0)
-            col = ImVec4(0.95f,0.80f,0.40f,1.f);
+            col = ImVec4(0.62f,0.78f,0.71f,1.f);
           else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0)
-            col = ImVec4(0.96f,0.44f,0.42f,1.f);
+            col = ImVec4(0.82f,0.48f,0.46f,1.f);
           ImGui::PushStyleColor(ImGuiCol_Text, col);
           ImGui::TextWrapped("%s", line.c_str());
           ImGui::PopStyleColor();

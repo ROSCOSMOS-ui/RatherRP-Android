@@ -174,6 +174,8 @@ class MainWindow : public Tempest::Window {
     uint8_t                cmdId = 0;
 
     Tempest::Texture2d        background;
+    Tempest::Texture2d        ratherLoading;
+    bool                      ratherLoadingInit = false;
     const Tempest::Texture2d* loadBox=nullptr;
     const Tempest::Texture2d* loadVal=nullptr;
 

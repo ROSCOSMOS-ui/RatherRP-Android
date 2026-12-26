@@ -1,16 +1,44 @@
 #include "haptics.h"
 #include "tts.h"
 
+#include <mutex>
+
+namespace {
+std::mutex               chatMtx;
+std::vector<std::string> pendingChat;
+}
+
+std::vector<std::string> RatherBridge::drainChat() {
+  std::lock_guard<std::mutex> lock(chatMtx);
+  std::vector<std::string> out;
+  out.swap(pendingChat);
+  return out;
+  }
+
 #ifdef __ANDROID__
 #include <jni.h>
 
 namespace {
-JavaVM*   vm       = nullptr;
-jclass    haptics  = nullptr;
-jmethodID vibrateM = nullptr;
+JavaVM*   vm          = nullptr;
+jclass    haptics     = nullptr;
+jmethodID vibrateM    = nullptr;
+jclass    bridgeCls   = nullptr;
+jmethodID openChatM   = nullptr;
+jmethodID showKickM   = nullptr;
 }
 
-// Called by the system when the library is loaded, on a thread that knows the classes of the application
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeOnChatSend(JNIEnv* env, jclass, jstring jtext) {
+  if(jtext==nullptr)
+    return;
+  const char* utf = env->GetStringUTFChars(jtext, nullptr);
+  if(utf!=nullptr) {
+    std::lock_guard<std::mutex> lock(chatMtx);
+    pendingChat.emplace_back(utf);
+    env->ReleaseStringUTFChars(jtext, utf);
+    }
+  }
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void*) {
   vm = jvm;
   JNIEnv* env = nullptr;
@@ -25,29 +53,77 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void*) {
     }
   if(env->ExceptionCheck())
     env->ExceptionClear();
-  Tts::onLoad(vm,env);   // the speech synthesizer of the mods (mods/tts)
+
+  jclass bcls = env->FindClass("org/opengothic/app/RatherBridge");
+  if(bcls!=nullptr) {
+    bridgeCls = static_cast<jclass>(env->NewGlobalRef(bcls));
+    openChatM = env->GetStaticMethodID(bridgeCls,"openChatInput","()V");
+    showKickM = env->GetStaticMethodID(bridgeCls,"showKickDialog","(Ljava/lang/String;Ljava/lang/String;)V");
+    env->DeleteLocalRef(bcls);
+    }
+  if(env->ExceptionCheck())
+    env->ExceptionClear();
+
+  Tts::onLoad(vm,env);
   return JNI_VERSION_1_6;
   }
 
 void Haptics::vibrate(int ms, int strength) {
   if(vm==nullptr || haptics==nullptr || vibrateM==nullptr)
     return;
-
-  JNIEnv* env      = nullptr;
-  bool    attached = false;
+  JNIEnv* env = nullptr;
+  bool attached = false;
   if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
     if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
       return;
     attached = true;
     }
-
   env->CallStaticVoidMethod(haptics,vibrateM,jint(ms),jint(strength));
   if(env->ExceptionCheck())
     env->ExceptionClear();
   if(attached)
     vm->DetachCurrentThread();
   }
-#else
-void Haptics::vibrate(int, int) {
+
+void RatherBridge::openChat() {
+  if(vm==nullptr || bridgeCls==nullptr || openChatM==nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
+      return;
+    attached = true;
+    }
+  env->CallStaticVoidMethod(bridgeCls,openChatM);
+  if(env->ExceptionCheck())
+    env->ExceptionClear();
+  if(attached)
+    vm->DetachCurrentThread();
   }
+
+void RatherBridge::showKick(const std::string& title, const std::string& message) {
+  if(vm==nullptr || bridgeCls==nullptr || showKickM==nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
+      return;
+    attached = true;
+    }
+  jstring jt = env->NewStringUTF(title.c_str());
+  jstring jm = env->NewStringUTF(message.c_str());
+  env->CallStaticVoidMethod(bridgeCls,showKickM,jt,jm);
+  env->DeleteLocalRef(jt);
+  env->DeleteLocalRef(jm);
+  if(env->ExceptionCheck())
+    env->ExceptionClear();
+  if(attached)
+    vm->DetachCurrentThread();
+  }
+#else
+void Haptics::vibrate(int, int) {}
+void RatherBridge::openChat() {}
+void RatherBridge::showKick(const std::string&, const std::string&) {}
 #endif

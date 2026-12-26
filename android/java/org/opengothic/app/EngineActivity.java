@@ -36,6 +36,7 @@ abstract class EngineActivity extends NativeActivity {
             getWindow().setAttributes(lp);
         }
         Haptics.init(this);
+        RatherBridge.init(this);
         Tts.init(this);   // the synthesizer is started later, by a mod that needs it (mods/tts)
         SystemUi.hideBars(this);
     }

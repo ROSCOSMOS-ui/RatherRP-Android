@@ -38,6 +38,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -695,89 +698,100 @@ public final class LauncherActivity extends Activity {
     }
 
     private View buildUi() {
-        LinearLayout page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(28), dp(20), dp(28), dp(20));
-        page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xff0d1118, 0xff171b24, 0xff0b0e14}));
+        // Приглушённые серо-зелёно-синие тона Rather
+        final int COL_TEXT      = 0xffdce4e2;
+        final int COL_MUTED     = 0xff91a5a3;
+        final int COL_CARD_BG   = 0xcc12191d;
+        final int COL_CARD_STR  = 0xaa4d6866;
+        final int COL_BTN_BG    = 0xff46655d;
+        final int COL_BTN_STR   = 0xff7da197;
+        final int COL_SEC_BG    = 0xbb182228;
+        final int COL_SEC_STR   = 0x99536d73;
 
-        // Шапка: название Rather + кнопка Настройки
-        LinearLayout header = new LinearLayout(this);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        page.addView(header, new LinearLayout.LayoutParams(-1, -2));
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xff0d1215);
 
-        LinearLayout names = new LinearLayout(this);
-        names.setOrientation(LinearLayout.VERTICAL);
-        header.addView(names, new LinearLayout.LayoutParams(0, -2, 1.f));
-        TextView title = text("RATHER", 30, CREAM);
-        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        names.addView(title);
-        names.addView(text("Gothic II Multiplayer", 13, GREY));
+        // Полноэкранный арт (с логотипом RATHER на самой картинке)
+        ImageView bg = new ImageView(this);
+        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        try (InputStream in = getAssets().open("rather_bg.jpg")) {
+            bg.setImageBitmap(BitmapFactory.decodeStream(in));
+        } catch (IOException ignored) {}
+        root.addView(bg, new FrameLayout.LayoutParams(-1, -1));
 
+        // Лёгкая приглушённая виньетка снизу и справа для читаемости панели
+        View shade = new View(this);
+        shade.setBackground(new GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                new int[] {0x1810161a, 0x4410181c, 0xaa0d1418}));
+        root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+
+        // Кнопка «Настройки» в правом верхнем углу
         Button settingsBtn = new Button(this);
         settingsBtn.setText("Настройки");
-        settingsBtn.setTextColor(CREAM);
+        settingsBtn.setTextColor(COL_TEXT);
         settingsBtn.setAllCaps(false);
-        settingsBtn.setBackground(round(0x28ffffff, 0x558a7640, dp(1), dp(10)));
+        settingsBtn.setBackground(round(COL_SEC_BG, COL_SEC_STR, dp(1), dp(10)));
         settingsBtn.setPadding(dp(18), dp(8), dp(18), dp(8));
         settingsBtn.setOnClickListener(v -> showRatherSettings());
-        header.addView(settingsBtn, new LinearLayout.LayoutParams(-2, -2));
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        sp.setMargins(0, dp(18), dp(22), 0);
+        root.addView(settingsBtn, sp);
 
-        // Центральная карточка
-        FrameLayout centerWrap = new FrameLayout(this);
-        page.addView(centerWrap, new LinearLayout.LayoutParams(-1, 0, 1.f));
-
+        // Аккуратная карточка входа в правом нижнем углу (не закрывает логотип и сцену боя)
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(24), dp(22), dp(24), dp(22));
-        card.setBackground(round(0xcc12161f, 0xff8a7640, dp(1), dp(14)));
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(440), -2, Gravity.CENTER);
-        centerWrap.addView(card, cp);
+        card.setPadding(dp(20), dp(16), dp(20), dp(16));
+        card.setBackground(round(COL_CARD_BG, COL_CARD_STR, dp(1), dp(14)));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(330), -2, Gravity.BOTTOM | Gravity.END);
+        cp.setMargins(0, 0, dp(22), dp(20));
+        root.addView(card, cp);
 
-        TextView nickLabel = text("Никнейм", 13, GREY);
+        TextView nickLabel = text("Никнейм", 12, COL_MUTED);
         card.addView(nickLabel);
 
         final EditText nickInput = new EditText(this);
         nickInput.setSingleLine(true);
         nickInput.setHint("Введи никнейм...");
-        nickInput.setTextColor(CREAM);
-        nickInput.setHintTextColor(0xff6f7f8c);
+        nickInput.setTextColor(COL_TEXT);
+        nickInput.setHintTextColor(0xff6b7f7e);
         nickInput.setText(prefs.getString("rather_nick", "Player"));
-        nickInput.setBackground(round(0x55000000, 0x779fb2c0, dp(1), dp(8)));
-        nickInput.setPadding(dp(14), dp(10), dp(14), dp(10));
+        nickInput.setBackground(round(0x880b1013, 0x88486264, dp(1), dp(8)));
+        nickInput.setPadding(dp(12), dp(8), dp(12), dp(8));
         LinearLayout.LayoutParams nickP = new LinearLayout.LayoutParams(-1, -2);
-        nickP.setMargins(0, dp(6), 0, dp(14));
+        nickP.setMargins(0, dp(5), 0, dp(10));
         card.addView(nickInput, nickP);
 
-        ratherFolderStatus = text("", 12, GREY);
+        ratherFolderStatus = text("", 11, COL_MUTED);
         LinearLayout.LayoutParams fsP = new LinearLayout.LayoutParams(-1, -2);
-        fsP.setMargins(0, 0, 0, dp(10));
+        fsP.setMargins(0, 0, 0, dp(8));
         card.addView(ratherFolderStatus, fsP);
 
         ratherPickFolderBtn = new Button(this);
         ratherPickFolderBtn.setText("Выбрать папку Gothic II");
-        ratherPickFolderBtn.setTextColor(CREAM);
+        ratherPickFolderBtn.setTextColor(COL_TEXT);
         ratherPickFolderBtn.setAllCaps(false);
-        ratherPickFolderBtn.setBackground(round(0x33c9a24a, 0xff8a7640, dp(1), dp(10)));
-        ratherPickFolderBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
+        ratherPickFolderBtn.setBackground(round(0xaa23363a, 0xff5a7d80, dp(1), dp(10)));
+        ratherPickFolderBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
         ratherPickFolderBtn.setOnClickListener(v -> pickFolder(1));
         LinearLayout.LayoutParams pfP = new LinearLayout.LayoutParams(-1, -2);
-        pfP.setMargins(0, 0, 0, dp(12));
+        pfP.setMargins(0, 0, 0, dp(10));
         card.addView(ratherPickFolderBtn, pfP);
 
         Button playRather = new Button(this);
         playRather.setText("ИГРАТЬ");
-        playRather.setTextSize(17);
-        playRather.setTextColor(0xff14110b);
+        playRather.setTextSize(16);
+        playRather.setTextColor(0xffeaf2f0);
         playRather.setTypeface(Typeface.DEFAULT_BOLD);
-        playRather.setBackground(round(0xffd4ae52, 0xfff0d999, dp(1), dp(10)));
-        playRather.setPadding(dp(20), dp(12), dp(20), dp(12));
+        playRather.setBackground(round(COL_BTN_BG, COL_BTN_STR, dp(1), dp(10)));
+        playRather.setPadding(dp(18), dp(10), dp(18), dp(10));
         playRather.setOnClickListener(v -> {
             String nick = nickInput.getText().toString().trim();
             if (nick.isEmpty()) nick = "Player";
             String srv = prefs.getString("rather_server", "127.0.0.1:7777");
             prefs.edit().putString("rather_nick", nick).apply();
             if (!isInstallation(1, rootOf(1))) {
-                Toast.makeText(this, "Выбери папку с установленной Gothic II", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Сначала выбери папку Gothic II", Toast.LENGTH_LONG).show();
                 pickFolder(1);
                 return;
             }
@@ -788,7 +802,7 @@ public final class LauncherActivity extends Activity {
 
         cardsRow = null;
         refreshRatherStatus();
-        return page;
+        return root;
     }
 
     private void refreshRatherStatus() {
@@ -796,32 +810,204 @@ public final class LauncherActivity extends Activity {
             return;
         boolean ok = isInstallation(1, rootOf(1));
         if (ok) {
-            ratherFolderStatus.setText("Папка Gothic II: подключена ✓");
-            ratherFolderStatus.setTextColor(0xff7bd88f);
+            ratherFolderStatus.setText("Gothic II: готова к запуску");
+            ratherFolderStatus.setTextColor(0xff7fa898);
             ratherPickFolderBtn.setVisibility(View.GONE);
         } else {
             ratherFolderStatus.setText("Папка Gothic II не выбрана");
-            ratherFolderStatus.setTextColor(0xffe08a7e);
+            ratherFolderStatus.setTextColor(0xffc9807a);
             ratherPickFolderBtn.setVisibility(View.VISIBLE);
         }
     }
 
+    private File ratherIniFile() {
+        File wd = WorkDir.forGame(this, GAMES[1].folder, rootOf(1));
+        return new File(wd, "Gothic.ini");
+    }
+
+    private int readIniInt(String section, String key, int def) {
+        File f = ratherIniFile();
+        if (!f.exists()) return def;
+        boolean inSec = false;
+        String targetSec = "[" + section + "]";
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String t = line.trim();
+                if (t.startsWith("[") && t.endsWith("]")) {
+                    inSec = t.equalsIgnoreCase(targetSec);
+                } else if (inSec) {
+                    int eq = t.indexOf('=');
+                    if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                        try { return Integer.parseInt(t.substring(eq + 1).trim()); } catch (NumberFormatException ignored) {}
+                    }
+                }
+            }
+        } catch (IOException ignored) {}
+        return def;
+    }
+
+    private void writeIniInt(String section, String key, int val) {
+        File f = ratherIniFile();
+        List<String> lines = new ArrayList<>();
+        if (f.exists()) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) lines.add(line);
+            } catch (IOException ignored) {}
+        }
+        String targetSec = "[" + section + "]";
+        int secIdx = -1;
+        boolean inSec = false;
+        boolean updated = false;
+        for (int i = 0; i < lines.size(); ++i) {
+            String t = lines.get(i).trim();
+            if (t.startsWith("[") && t.endsWith("]")) {
+                if (t.equalsIgnoreCase(targetSec)) {
+                    inSec = true;
+                    secIdx = i;
+                } else {
+                    if (inSec && !updated) {
+                        lines.add(i, key + "=" + val);
+                        updated = true;
+                        break;
+                    }
+                    inSec = false;
+                }
+            } else if (inSec) {
+                int eq = t.indexOf('=');
+                if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                    lines.set(i, key + "=" + val);
+                    updated = true;
+                    break;
+                }
+            }
+        }
+        if (!updated) {
+            if (secIdx >= 0) {
+                lines.add(secIdx + 1, key + "=" + val);
+            } else {
+                if (!lines.isEmpty()) lines.add("");
+                lines.add(targetSec);
+                lines.add(key + "=" + val);
+            }
+        }
+        try {
+            File p = f.getParentFile();
+            if (p != null && !p.exists()) p.mkdirs();
+            StringBuilder sb = new StringBuilder();
+            for (String l : lines) sb.append(l).append("\n");
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException ignored) {}
+    }
+
     private void showRatherSettings() {
         final String[] items = {
-            "Выбрать папку Gothic II",
-            "Адрес сервера (" + prefs.getString("rather_server", "127.0.0.1:7777") + ")",
+            "Графика",
+            "Управление и интерфейс",
+            "Папка Gothic II",
             "Драйвер GPU",
-            "Моды"
+            "Для разработчиков (Тест)"
         };
         new AlertDialog.Builder(this)
                 .setTitle("Настройки Rather")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) pickFolder(1);
-                    else if (which == 1) showServerDialog();
-                    else if (which == 2) showGpuDriver();
-                    else if (which == 3) startActivity(new Intent(this, ModsActivity.class));
+                    if (which == 0) showGraphicsSettings();
+                    else if (which == 1) showControlsSettings();
+                    else if (which == 2) pickFolder(1);
+                    else if (which == 3) showGpuDriver();
+                    else if (which == 4) showDevSettings();
                 })
                 .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void showGraphicsSettings() {
+        final int res  = readIniInt("TOUCH", "resolution", 100);
+        final int sh   = readIniInt("TOUCH", "shadows", 1);
+        final int ssao = readIniInt("TOUCH", "effects", 1);
+        final int fps  = readIniInt("TOUCH", "fps", 60);
+        final int refl = readIniInt("TOUCH", "reflections", 1);
+        final int rain = readIniInt("TOUCH", "rain", 2);
+        final int wet  = readIniInt("TOUCH", "wetground", 2);
+        final String[] shNames   = {"Выкл", "Низкие", "Средние", "Высокие"};
+        final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
+        final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
+        final String[] items = {
+            "3D-разрешение: " + res + "%",
+            "Тени: " + shNames[Math.max(0, Math.min(3, sh))],
+            "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
+            "Лимит FPS: " + (fps <= 0 ? "Без лимита" : String.valueOf(fps)),
+            "Отражения воды: " + (refl != 0 ? "Вкл" : "Выкл"),
+            "Дождь: " + rainNames[Math.max(0, Math.min(3, rain))],
+            "Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))]
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Настройки графики")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) writeIniInt("TOUCH", "resolution", res == 50 ? 75 : res == 75 ? 100 : 50);
+                    else if (which == 1) writeIniInt("TOUCH", "shadows", (sh + 1) % 4);
+                    else if (which == 2) writeIniInt("TOUCH", "effects", ssao != 0 ? 0 : 1);
+                    else if (which == 3) writeIniInt("TOUCH", "fps", fps == 30 ? 60 : fps == 60 ? 0 : 30);
+                    else if (which == 4) writeIniInt("TOUCH", "reflections", refl != 0 ? 0 : 1);
+                    else if (which == 5) writeIniInt("TOUCH", "rain", (rain + 1) % 4);
+                    else if (which == 6) writeIniInt("TOUCH", "wetground", (wet + 1) % 3);
+                    showGraphicsSettings();
+                })
+                .setNegativeButton("Назад", (d, w) -> showRatherSettings())
+                .show();
+    }
+
+    private void showControlsSettings() {
+        final int btn   = readIniInt("TOUCH", "buttons", 120);
+        final int opa   = readIniInt("TOUCH", "opacity", 100);
+        final int sens  = readIniInt("TOUCH", "sensitivity", 100);
+        final int vib   = readIniInt("TOUCH", "vibration", 1);
+        final int gui   = readIniInt("TOUCH", "gui", 100);
+        final int dlg   = readIniInt("TOUCH", "dialogsize", 90);
+        final int strf  = readIniInt("TOUCH", "strafe", 1);
+        final int lock  = readIniInt("TOUCH", "autolock", 0);
+        final String[] items = {
+            "Размер кнопок: " + btn + "%",
+            "Прозрачность кнопок: " + opa + "%",
+            "Чувствительность камеры: " + sens + "%",
+            "Вибрация: " + (vib != 0 ? "Вкл" : "Выкл"),
+            "Масштаб интерфейса: " + gui + "%",
+            "Размер диалогов: " + dlg + "%",
+            "Кнопки стрейфа: " + (strf != 0 ? "Вкл" : "Выкл"),
+            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл")
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Управление и интерфейс")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) writeIniInt("TOUCH", "buttons", btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 80);
+                    else if (which == 1) writeIniInt("TOUCH", "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
+                    else if (which == 2) writeIniInt("TOUCH", "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
+                    else if (which == 3) writeIniInt("TOUCH", "vibration", vib != 0 ? 0 : 1);
+                    else if (which == 4) writeIniInt("TOUCH", "gui", gui < 100 ? 100 : gui < 120 ? 120 : 80);
+                    else if (which == 5) writeIniInt("TOUCH", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : 80);
+                    else if (which == 6) writeIniInt("TOUCH", "strafe", strf != 0 ? 0 : 1);
+                    else if (which == 7) writeIniInt("TOUCH", "autolock", lock != 0 ? 0 : 1);
+                    showControlsSettings();
+                })
+                .setNegativeButton("Назад", (d, w) -> showRatherSettings())
+                .show();
+    }
+
+    private void showDevSettings() {
+        final String[] items = {
+            "Адрес сервера (" + prefs.getString("rather_server", "127.0.0.1:7777") + ")",
+            "Моды (для отладки)"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Для разработчиков")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) showServerDialog();
+                    else if (which == 1) startActivity(new Intent(this, ModsActivity.class));
+                })
+                .setNegativeButton("Назад", (d, w) -> showRatherSettings())
                 .show();
     }
 

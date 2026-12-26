@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 #include "ui/modmenu.h"
+#include "utils/haptics.h"
 
 using namespace Scripting;
 
@@ -66,6 +67,13 @@ ImVec4 color(JSContext* ctx, JSValueConst v, ImVec4 def) {
   }
 
 // --- text
+
+JSValue kick(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  const std::string title = argc>0 ? js::str(ctx,argv[0]) : "Нет соединения";
+  const std::string msg   = argc>1 ? js::str(ctx,argv[1]) : "Сервер недоступен.";
+  RatherBridge::showKick(title, msg);
+  return JS_UNDEFINED;
+  }
 
 JSValue chatPush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   if(argc>0)
@@ -390,6 +398,7 @@ void game::installUi(JSContext* ctx) {
   JSValue ui     = JS_NewObject(ctx);
 
   js::fn(ctx,ui,"chatPush",   chatPush,1);
+  js::fn(ctx,ui,"kick",       kick,2);
   js::fn(ctx,ui,"tab",        tab,2);
   js::fn(ctx,ui,"removeTab",  removeTab,1);
   js::fn(ctx,ui,"text",       text,1);

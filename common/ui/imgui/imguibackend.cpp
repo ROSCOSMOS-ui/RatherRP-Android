@@ -14,6 +14,8 @@ namespace {
 const char* const FontFiles[] = {
   "C:/Windows/Fonts/segoeui.ttf",
   "C:/Windows/Fonts/arial.ttf",
+  "/system/fonts/NotoSerif-Regular.ttf",
+  "/system/fonts/DroidSerif-Regular.ttf",
   "/system/fonts/Roboto-Regular.ttf",
   "/system/fonts/DroidSans.ttf",
   "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

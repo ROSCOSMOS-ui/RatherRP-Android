@@ -1,4 +1,7 @@
 #include "mainwindow.h"
+#ifdef OPENGOTHIC_TOUCH_UI
+#include "touchassets.h"
+#endif
 #include "ui/cursorshape.h"
 
 #include <Tempest/Except>
@@ -246,7 +249,18 @@ void MainWindow::paintEvent(PaintEvent& event) {
     if(st==Gothic::LoadState::Saving) {
       drawSaving(p);
       } else {
-      if(auto back = Gothic::inst().loadingBanner()) {
+#ifdef OPENGOTHIC_TOUCH_UI
+      if(!ratherLoadingInit) {
+        ratherLoadingInit = true;
+        try {
+          ratherLoading = device.texture(TouchAsset::pixmap("rather_loading.png"));
+          } catch(...) {}
+        }
+      const Texture2d* back = !ratherLoading.isEmpty() ? &ratherLoading : Gothic::inst().loadingBanner();
+#else
+      const Texture2d* back = Gothic::inst().loadingBanner();
+#endif
+      if(back!=nullptr) {
         p.setBrush(Brush(*back,Painter::NoBlend));
         p.drawRect(0,0,this->w(),this->h(),
                    0,0,back->w(),back->h());
