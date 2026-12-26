@@ -135,8 +135,7 @@ void ModMenu::drawChatHud() {
   ImGui::PushStyleColor(ImGuiCol_WindowBg, chatOpen ? ImVec4(0.07f,0.10f,0.12f,0.88f)
                                                     : ImVec4(0.06f,0.08f,0.10f,0.44f));
   ImGui::PushStyleColor(ImGuiCol_Border,   chatOpen ? ImVec4(0.38f,0.52f,0.50f,0.90f)
-                                                    : ImVec4(0.30f,0.40f,0.42f,0.22f))
-                                                    : ImVec4(0.f,0.f,0.f,0.f));
+                                                    : ImVec4(0.30f,0.40f,0.42f,0.22f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.8f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f,6.f));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
