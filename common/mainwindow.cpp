@@ -92,7 +92,7 @@ MainWindow::MainWindow(Device& device)
     Gothic::inst().load(defSave);
     rootMenu.popMenu();
     }
-  else if(!CommandLine::inst().doStartMenu()) {
+  else if(true) {
     startGame(Gothic::inst().defaultWorld());
     rootMenu.popMenu();
     }
@@ -1670,9 +1670,8 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
   }
 
 void MainWindow::onVideo(std::string_view fname) {
-  if(Gothic::inst().isBenchmarkMode())
-    return;
-  video.pushVideo(fname);
+  (void)fname;
+  return;
   }
 
 void MainWindow::onStartLoading() {

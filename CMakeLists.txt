@@ -304,7 +304,7 @@ if(ANDROID)
   # the engine in many places, so it is built as a project of its own, with its own Tempest and ZenKit, and goes into the APK as
   # libGothic2NotrNB.so next to libGothic2Notr.so (android/java/.../NbGameActivity.java, a process of its own). Without the submodule
   # (git submodule update --init --recursive nb) the APK has no New Balance and the launcher no card for it.
-  if(NOT TEMPEST_ANDROID_GRADLE_BUILD AND TARGET OpenGothic-apk AND EXISTS "${CMAKE_SOURCE_DIR}/nb/lib/Tempest/Engine/CMakeLists.txt")
+  if(FALSE AND NOT TEMPEST_ANDROID_GRADLE_BUILD AND TARGET OpenGothic-apk AND EXISTS "${CMAKE_SOURCE_DIR}/nb/lib/Tempest/Engine/CMakeLists.txt")
     include(ExternalProject)
     set(NB_JNI "${CMAKE_BINARY_DIR}/nb-jni")
     # custom GPU drivers (Turnip) in New Balance too: its Tempest (nb/lib/Tempest, the same commit as ours) gets the loader of
@@ -361,7 +361,7 @@ if(ANDROID)
   # (android/java/.../Gothic3GameActivity.java, a process of its own). It uses our Tempest (lib/Tempest, the same commit that the port
   # names, already patched by cmake/tempestpatch.cmake), so Tempest is not cloned a second time. Without the submodule
   # (git submodule update --init g3) the APK has no Gothic 3 and the launcher no card for it.
-  if(NOT TEMPEST_ANDROID_GRADLE_BUILD AND TARGET OpenGothic-apk AND EXISTS "${CMAKE_SOURCE_DIR}/g3/CMakeLists.txt")
+  if(FALSE AND NOT TEMPEST_ANDROID_GRADLE_BUILD AND TARGET OpenGothic-apk AND EXISTS "${CMAKE_SOURCE_DIR}/g3/CMakeLists.txt")
     include(ExternalProject)
     set(G3_JNI "${CMAKE_BINARY_DIR}/g3-jni")
     ExternalProject_Add(g3-engine

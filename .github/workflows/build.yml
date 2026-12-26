@@ -72,8 +72,14 @@ jobs:
           echo "android.useAndroidX=true" >> ~/.gradle/gradle.properties
           "$ANDROID_HOME/cmake/3.22.1/bin/cmake" --build build/android --target OpenGothic-apk
 
+      - name: Rename APK to Rather.apk
+        run: |
+          APK=$(find build/android -name "*.apk" | head -n 1)
+          echo "Found APK: $APK"
+          cp "$APK" Rather.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: RatherRP-arm64-apk
-          path: build/android/**/*.apk
+          name: Rather-apk
+          path: Rather.apk

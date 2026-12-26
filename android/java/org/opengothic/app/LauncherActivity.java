@@ -133,6 +133,8 @@ public final class LauncherActivity extends Activity {
 
     private final Card[] cards = new Card[GAMES.length];
     private LinearLayout cardsRow;
+    private TextView ratherFolderStatus;
+    private Button ratherPickFolderBtn;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private SharedPreferences prefs;
     private SteamStore store;
@@ -695,110 +697,148 @@ public final class LauncherActivity extends Activity {
     private View buildUi() {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20), dp(14), dp(20), dp(20));
-        page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[] {0xff050b12, 0xff0e2130, 0xff060c13}));
+        page.setPadding(dp(28), dp(20), dp(28), dp(20));
+        page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] {0xff0d1118, 0xff171b24, 0xff0b0e14}));
 
-        // the header: the name, and the account and the mods on the right
+        // Шапка: название Rather + кнопка Настройки
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         page.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
-        header.addView(names, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = text("Rather RP", 28, CREAM);
-        title.setTypeface(Typeface.create("serif", Typeface.NORMAL));
+        header.addView(names, new LinearLayout.LayoutParams(0, -2, 1.f));
+        TextView title = text("RATHER", 30, CREAM);
+        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
         names.addView(title);
-        names.addView(text(Texts.t("Multiplayer Launcher", "Multiplayer Launcher"), 13, GREY));
+        names.addView(text("Gothic II Multiplayer", 13, GREY));
 
-        // the game of the author: a small banner between the name and the buttons
-        LinearLayout.LayoutParams promoParams = new LinearLayout.LayoutParams(0, dp(76), 1.f);
-        promoParams.setMargins(dp(16), 0, dp(6), 0);
-        header.addView(new View(this), promoParams);
+        Button settingsBtn = new Button(this);
+        settingsBtn.setText("Настройки");
+        settingsBtn.setTextColor(CREAM);
+        settingsBtn.setAllCaps(false);
+        settingsBtn.setBackground(round(0x28ffffff, 0x558a7640, dp(1), dp(10)));
+        settingsBtn.setPadding(dp(18), dp(8), dp(18), dp(8));
+        settingsBtn.setOnClickListener(v -> showRatherSettings());
+        header.addView(settingsBtn, new LinearLayout.LayoutParams(-2, -2));
 
-        // a newer version of the application is published: the page of it opens
-        updateButton = chip(Texts.t("Update available", "Dostępna aktualizacja"));
-        updateButton.setTextColor(GOLD);
-        updateButton.setBackground(round(0x33c9a24a, 0xff8a7640, dp(1), dp(20)));
-        updateButton.setVisibility(View.GONE);
-        updateButton.setOnClickListener(v -> showUpdate());
-        header.addView(updateButton);
+        // Центральная карточка
+        FrameLayout centerWrap = new FrameLayout(this);
+        page.addView(centerWrap, new LinearLayout.LayoutParams(-1, 0, 1.f));
 
-        // the mods, the saves, the tiles, the folders and the account behind one button: the banner of the game keeps the room
-        TextView menu = chip("\u2630");
-        menu.setTextSize(18);
-        menu.setPadding(dp(14), dp(4), dp(14), dp(4));
-        menu.setContentDescription(Texts.t("Menu", "Menu"));
-        menu.setOnClickListener(this::showMainMenu);
-        LinearLayout.LayoutParams menuParams = new LinearLayout.LayoutParams(-2, -2);
-        menuParams.setMargins(dp(6), 0, 0, 0);
-        header.addView(menu, menuParams);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(24), dp(22), dp(24), dp(22));
+        card.setBackground(round(0xcc12161f, 0xff8a7640, dp(1), dp(14)));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(440), -2, Gravity.CENTER);
+        centerWrap.addView(card, cp);
 
-        // Rather RP quick-connect bar
-        LinearLayout ratherBar = new LinearLayout(this);
-        ratherBar.setOrientation(LinearLayout.HORIZONTAL);
-        ratherBar.setGravity(Gravity.CENTER_VERTICAL);
-        ratherBar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        ratherBar.setBackground(round(0x281e1a12, 0xff8a7640, dp(1), dp(10)));
-        LinearLayout.LayoutParams rbParams = new LinearLayout.LayoutParams(-1, -2);
-        rbParams.setMargins(0, dp(10), 0, 0);
+        TextView nickLabel = text("Никнейм", 13, GREY);
+        card.addView(nickLabel);
 
         final EditText nickInput = new EditText(this);
         nickInput.setSingleLine(true);
-        nickInput.setHint("Никнейм");
+        nickInput.setHint("Введи никнейм...");
         nickInput.setTextColor(CREAM);
-        nickInput.setHintTextColor(GREY);
+        nickInput.setHintTextColor(0xff6f7f8c);
         nickInput.setText(prefs.getString("rather_nick", "Player"));
-        nickInput.setBackground(round(0x44000000, 0x669fb2c0, dp(1), dp(6)));
-        nickInput.setPadding(dp(10), dp(6), dp(10), dp(6));
-        LinearLayout.LayoutParams nickP = new LinearLayout.LayoutParams(0, -2, 1.f);
-        nickP.setMargins(0, 0, dp(8), 0);
-        ratherBar.addView(nickInput, nickP);
+        nickInput.setBackground(round(0x55000000, 0x779fb2c0, dp(1), dp(8)));
+        nickInput.setPadding(dp(14), dp(10), dp(14), dp(10));
+        LinearLayout.LayoutParams nickP = new LinearLayout.LayoutParams(-1, -2);
+        nickP.setMargins(0, dp(6), 0, dp(14));
+        card.addView(nickInput, nickP);
 
-        final EditText serverInput = new EditText(this);
-        serverInput.setSingleLine(true);
-        serverInput.setHint("IP:порт");
-        serverInput.setTextColor(CREAM);
-        serverInput.setHintTextColor(GREY);
-        serverInput.setText(prefs.getString("rather_server", "127.0.0.1:7777"));
-        serverInput.setBackground(round(0x44000000, 0x669fb2c0, dp(1), dp(6)));
-        serverInput.setPadding(dp(10), dp(6), dp(10), dp(6));
-        LinearLayout.LayoutParams srvP = new LinearLayout.LayoutParams(0, -2, 1.2f);
-        srvP.setMargins(0, 0, dp(8), 0);
-        ratherBar.addView(serverInput, srvP);
+        ratherFolderStatus = text("", 12, GREY);
+        LinearLayout.LayoutParams fsP = new LinearLayout.LayoutParams(-1, -2);
+        fsP.setMargins(0, 0, 0, dp(10));
+        card.addView(ratherFolderStatus, fsP);
+
+        ratherPickFolderBtn = new Button(this);
+        ratherPickFolderBtn.setText("Выбрать папку Gothic II");
+        ratherPickFolderBtn.setTextColor(CREAM);
+        ratherPickFolderBtn.setAllCaps(false);
+        ratherPickFolderBtn.setBackground(round(0x33c9a24a, 0xff8a7640, dp(1), dp(10)));
+        ratherPickFolderBtn.setPadding(dp(16), dp(10), dp(16), dp(10));
+        ratherPickFolderBtn.setOnClickListener(v -> pickFolder(1));
+        LinearLayout.LayoutParams pfP = new LinearLayout.LayoutParams(-1, -2);
+        pfP.setMargins(0, 0, 0, dp(12));
+        card.addView(ratherPickFolderBtn, pfP);
 
         Button playRather = new Button(this);
         playRather.setText("ИГРАТЬ");
+        playRather.setTextSize(17);
         playRather.setTextColor(0xff14110b);
         playRather.setTypeface(Typeface.DEFAULT_BOLD);
-        playRather.setBackground(round(0xffc9a24a, 0xffe3cf9f, dp(1), dp(8)));
-        playRather.setPadding(dp(18), dp(6), dp(18), dp(6));
+        playRather.setBackground(round(0xffd4ae52, 0xfff0d999, dp(1), dp(10)));
+        playRather.setPadding(dp(20), dp(12), dp(20), dp(12));
         playRather.setOnClickListener(v -> {
             String nick = nickInput.getText().toString().trim();
             if (nick.isEmpty()) nick = "Player";
-            String srv = serverInput.getText().toString().trim();
-            if (srv.isEmpty()) srv = "127.0.0.1:7777";
-            prefs.edit().putString("rather_nick", nick).putString("rather_server", srv).apply();
+            String srv = prefs.getString("rather_server", "127.0.0.1:7777");
+            prefs.edit().putString("rather_nick", nick).apply();
             if (!isInstallation(1, rootOf(1))) {
-                Toast.makeText(this, "Сначала импортируй Gothic II ниже", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Выбери папку с установленной Gothic II", Toast.LENGTH_LONG).show();
+                pickFolder(1);
                 return;
             }
             writeRatherConfig(WorkDir.forGame(this, GAMES[1].folder, rootOf(1)), nick, srv);
             play(1, "-");
         });
-        ratherBar.addView(playRather, new LinearLayout.LayoutParams(-2, -2));
-        page.addView(ratherBar, rbParams);
+        card.addView(playRather, new LinearLayout.LayoutParams(-1, -2));
 
-        // the games
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, 0, 1.f);
-        rp.setMargins(0, dp(14), 0, 0);
-        page.addView(row, rp);
-        cardsRow = row;
-        layoutCards();
+        cardsRow = null;
+        refreshRatherStatus();
         return page;
+    }
+
+    private void refreshRatherStatus() {
+        if (ratherFolderStatus == null || ratherPickFolderBtn == null || external == null)
+            return;
+        boolean ok = isInstallation(1, rootOf(1));
+        if (ok) {
+            ratherFolderStatus.setText("Папка Gothic II: подключена ✓");
+            ratherFolderStatus.setTextColor(0xff7bd88f);
+            ratherPickFolderBtn.setVisibility(View.GONE);
+        } else {
+            ratherFolderStatus.setText("Папка Gothic II не выбрана");
+            ratherFolderStatus.setTextColor(0xffe08a7e);
+            ratherPickFolderBtn.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void showRatherSettings() {
+        final String[] items = {
+            "Выбрать папку Gothic II",
+            "Адрес сервера (" + prefs.getString("rather_server", "127.0.0.1:7777") + ")",
+            "Драйвер GPU",
+            "Моды"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Настройки Rather")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) pickFolder(1);
+                    else if (which == 1) showServerDialog();
+                    else if (which == 2) showGpuDriver();
+                    else if (which == 3) startActivity(new Intent(this, ModsActivity.class));
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void showServerDialog() {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(prefs.getString("rather_server", "127.0.0.1:7777"));
+        new AlertDialog.Builder(this)
+                .setTitle("Сервер (IP:порт)")
+                .setView(input)
+                .setPositiveButton("Сохранить", (d, w) -> {
+                    String srv = input.getText().toString().trim();
+                    if (!srv.isEmpty())
+                        prefs.edit().putString("rather_server", srv).apply();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     /** The game has its card in this build (New Balance and Gothic 3 need their engine in the APK). */
@@ -1100,6 +1140,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private void refresh() {
+        refreshRatherStatus();
         if (external == null || cardsRow == null)
             return;
         Downloads.State dl = Downloads.state;

@@ -106,12 +106,12 @@ void ModMenu::refresh() {
   }
 
 void ModMenu::drawChatHud() {
-  const float W = float(w());
-  const float H = float(h());
-  const float x = W*0.11f;
-  const float y = H*0.015f;
-  const float bw = W*0.48f;
-  const float bh = chatOpen ? H*0.35f : H*0.24f;
+  const float W  = float(w());
+  const float H  = float(h());
+  const float x  = W*0.13f;
+  const float y  = H*0.015f;
+  const float bw = W*0.56f;
+  const float bh = chatOpen ? H*0.36f : H*0.25f;
 
   ImGui::SetNextWindowPos(ImVec2(x,y), ImGuiCond_Always);
   ImGui::SetNextWindowSize(ImVec2(bw,bh), ImGuiCond_Always);
@@ -122,21 +122,31 @@ void ModMenu::drawChatHud() {
   if(!chatOpen)
     flags |= ImGuiWindowFlags_NoInputs;
 
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, chatOpen ? ImVec4(0.05f,0.05f,0.06f,0.82f)
-                                                    : ImVec4(0.02f,0.02f,0.03f,0.38f));
-  ImGui::PushStyleColor(ImGuiCol_Border,   chatOpen ? ImVec4(0.85f,0.68f,0.32f,0.85f)
-                                                    : ImVec4(1.f,1.f,1.f,0.12f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.f,6.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, chatOpen ? ImVec4(0.05f,0.05f,0.07f,0.88f)
+                                                    : ImVec4(0.02f,0.02f,0.04f,0.40f));
+  ImGui::PushStyleColor(ImGuiCol_Border,   chatOpen ? ImVec4(0.88f,0.70f,0.32f,0.92f)
+                                                    : ImVec4(0.f,0.f,0.f,0.f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f,6.f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
 
   if(ImGui::Begin("##rather_samp_chat", nullptr, flags)) {
-    const float inputH = chatOpen ? (ImGui::GetFrameHeightWithSpacing() + 6.f) : 0.f;
+    ImGui::SetWindowFontScale(0.76f);
+    const float inputH = chatOpen ? (ImGui::GetFrameHeightWithSpacing() + 8.f) : 0.f;
     if(ImGui::BeginChild("##chat_scroll", ImVec2(0, -inputH), false, ImGuiWindowFlags_NoBackground)) {
       if(chatLines.empty()) {
-        ImGui::TextDisabled("Чат: нажми сюда, чтобы написать...");
+        ImGui::TextColored(ImVec4(0.85f,0.82f,0.72f,0.75f), "Чат Rather RP — нажми сюда, чтобы написать");
         } else {
-        for(const auto& line : chatLines)
+        for(const auto& line : chatLines) {
+          ImVec4 col(0.95f,0.95f,0.96f,0.96f);
+          if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0)
+            col = ImVec4(0.95f,0.80f,0.40f,1.f);
+          else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0)
+            col = ImVec4(0.96f,0.44f,0.42f,1.f);
+          ImGui::PushStyleColor(ImGuiCol_Text, col);
           ImGui::TextWrapped("%s", line.c_str());
+          ImGui::PopStyleColor();
+          }
         }
       if(chatScrollBottom || !chatOpen) {
         ImGui::SetScrollHereY(1.f);
@@ -146,7 +156,7 @@ void ModMenu::drawChatHud() {
     ImGui::EndChild();
 
     if(chatOpen) {
-      const float btnW = std::max(110.f, bw*0.24f);
+      const float btnW = std::max(120.f, bw*0.26f);
       ImGui::SetNextItemWidth(std::max(60.f, ImGui::GetContentRegionAvail().x - btnW));
       if(focusChatInput) {
         ImGui::SetKeyboardFocusHere();
@@ -154,17 +164,19 @@ void ModMenu::drawChatHud() {
         }
       bool submit = ImGui::InputText("##chat_in", chatBuf, sizeof(chatBuf), ImGuiInputTextFlags_EnterReturnsTrue);
       ImGui::SameLine();
-      if(ImGui::Button("OK", ImVec2(btnW*0.54f, 0.f)))
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f,0.60f,0.24f,0.95f));
+      ImGui::PushStyleColor(ImGuiCol_Text,   ImVec4(0.08f,0.06f,0.04f,1.f));
+      if(ImGui::Button("Отпр.", ImVec2(btnW*0.60f, 0.f)))
         submit = true;
+      ImGui::PopStyleColor(2);
       ImGui::SameLine();
-      if(ImGui::Button("X", ImVec2(btnW*0.38f, 0.f)))
+      if(ImGui::Button("X", ImVec2(btnW*0.32f, 0.f)))
         closeChat();
 
       if(submit) {
         std::string msg(chatBuf);
         chatBuf[0] = '\0';
         closeChat();
-        // trim spaces
         const auto first = msg.find_first_not_of(" \t\r\n");
         if(first!=std::string::npos) {
           const auto last = msg.find_last_not_of(" \t\r\n");
@@ -175,10 +187,11 @@ void ModMenu::drawChatHud() {
           }
         }
       }
+    ImGui::SetWindowFontScale(1.f);
     }
   ImGui::End();
 
-  ImGui::PopStyleVar(2);
+  ImGui::PopStyleVar(3);
   ImGui::PopStyleColor(2);
   }
 
@@ -320,7 +333,7 @@ void ModMenu::mobileTap(float x, float y) {
     return;
   if(chatOpen && !active) {
     const float W = float(w()), H = float(h());
-    if(x < W*0.09f || x > W*0.62f || y > H*0.40f) {
+    if(x < W*0.11f || x > W*0.72f || y > H*0.42f) {
       closeChat();
       return;
       }

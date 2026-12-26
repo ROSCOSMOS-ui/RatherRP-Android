@@ -471,30 +471,19 @@ void Controls::buildGame(const Anchor&) {
     b.id      = id;
     b.dimmed  = hidden;
     };
-
-  icon("menu",      left(61),   top(36), 50, "MENU",      Key::Escape);
-  icon("character", left(122),  top(36), 50, "CHARACTER", Key::Status);
-  // quick save: next to the speed button; not when the player is dead
-  if(!dead)
-    icon("quicksave", left(183), top(36), 50, "SAVE",    Key::Enter, false, Special::QuickSave);
+  icon("character", left(55),  top(36), 50, "CHARACTER", Key::Status);
   // fast forward is not in the vanilla game, a mod switches it on (touch.fastForward); not when the player is dead
   if(featureSpeed && !dead)
     icon("speed",   left(244),  top(36), 50, "SPEED",     Key::Enter, false, Special::Speed);
   icon("log",       right(124), top(36), 50, "LOG",       Key::Log);
   icon("map",       right(62),  top(36), 50, "MAP",       Key::Map);
   if(!editing) {
-    const float cx = width*0.11f;
+    const float cx = width*0.13f;
     const float cy = height*0.015f;
-    const float cw = width*0.48f;
-    const float ch = height*0.24f;
+    const float cw = width*0.56f;
+    const float ch = height*0.25f;
     auto& cb = add(cx, cy, cw/s, ch/s, "", Key::Enter);
     cb.special = Special::Chat;
-    }
-
-  if(dead && !editing) {
-    // the player has died: one button loads the newest save
-    auto& b = add(width/2-90*s*k,height*0.62f,180*k,56*k,"LOAD LAST SAVE",Key::Enter);
-    b.special = Special::LoadSave;
     }
 
   const float stickSize = 180*k*s;
@@ -1010,7 +999,7 @@ void Controls::applyAvailability() {
       usable = availableTarget; else
     if(b.special==Special::Spell)
       usable = availableSpells; else
-    if(b.special==Special::Speed || b.special==Special::LoadSave || b.special==Special::QuickSave)
+    if(b.special==Special::Speed || b.special==Special::LoadSave || b.special==Special::QuickSave || b.special==Special::Chat)
       usable = true;
 
     // The hotbar stays visible while the player can move, other controls hide when unusable
