@@ -9,10 +9,70 @@
 #include <Tempest/Painter>
 
 #include "gothic.h"
+#include "camera.h"
+#include <sstream>
+#include <mutex>
+#include <vector>
 #include "scripting/modhost.h"
 #include "utils/haptics.h"
 
 using namespace Tempest;
+
+struct RatherNametag { std::string name; float x, y, z; };
+static std::mutex sNametagMtx;
+static std::vector<RatherNametag> sNametags;
+
+void ModMenu::setNametags(const std::string& data) {
+  std::vector<RatherNametag> next;
+  std::istringstream ss(data);
+  std::string line;
+  while(std::getline(ss, line)) {
+    if(line.empty()) continue;
+    size_t p1 = line.find("|");
+    size_t p2 = p1==std::string::npos ? p1 : line.find("|", p1+1);
+    size_t p3 = p2==std::string::npos ? p2 : line.find("|", p2+1);
+    if(p3==std::string::npos) continue;
+    RatherNametag t;
+    t.name = line.substr(0, p1);
+    try {
+      t.x = std::stof(line.substr(p1+1, p2-p1-1));
+      t.y = std::stof(line.substr(p2+1, p3-p2-1));
+      t.z = std::stof(line.substr(p3+1));
+      next.push_back(std::move(t));
+    } catch(...) {}
+  }
+  std::lock_guard<std::mutex> lk(sNametagMtx);
+  sNametags = std::move(next);
+}
+
+static void drawRatherNametags(float sw, float sh) {
+  std::vector<RatherNametag> tags;
+  { std::lock_guard<std::mutex> lk(sNametagMtx); tags = sNametags; }
+  if(tags.empty()) return;
+  auto* cam = Gothic::inst().camera();
+  if(!cam) return;
+  auto vp = cam->viewProj();
+  ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  for(const auto& tg : tags) {
+    if(tg.name.empty()) continue;
+    float pw = 1.f;
+    Tempest::Vec3 pos(tg.x, tg.y, tg.z);
+    vp.project(pos.x, pos.y, pos.z, pw);
+    if(pw <= 0.f) continue;
+    pos /= pw;
+    if(pos.z < 0.f || pos.z > 1.f) continue;
+    const float sx = (0.5f * pos.x + 0.5f) * sw;
+    const float sy = (0.5f * pos.y + 0.5f) * sh;
+    if(sx < -120.f || sx > sw + 120.f || sy < -60.f || sy > sh + 60.f) continue;
+    ImVec2 ts = ImGui::CalcTextSize(tg.name.c_str());
+    ImVec2 p0(sx - ts.x * 0.5f - 7.f, sy - ts.y - 5.f);
+    ImVec2 p1(sx + ts.x * 0.5f + 7.f, sy + 3.f);
+    dl->AddRectFilled(p0, p1, IM_COL32(18, 24, 28, 175), 6.f);
+    dl->AddRect(p0, p1, IM_COL32(115, 145, 138, 110), 6.f, 0, 1.f);
+    dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y - 1.f), IM_COL32(232, 238, 234, 245), tg.name.c_str());
+  }
+}
+
 
 std::deque<std::string> ModMenu::chatLines;
 bool                    ModMenu::chatScrollBottom = false;
@@ -217,6 +277,7 @@ void ModMenu::paintEvent(PaintEvent& e) {
   if(active) {
     backend.setScale(unit());
     backend.newFrame(w(),h());
+  drawRatherNametags(float(w()), float(h()));
     const bool keep = panel.draw(float(w()),float(h()));
 
     Painter p(e);

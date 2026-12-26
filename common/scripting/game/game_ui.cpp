@@ -399,6 +399,12 @@ JSValue removeTab(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 
 }
 
+JSValue setNametags(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  if(argc<1) return JS_UNDEFINED;
+  ModMenu::setNametags(js::str(ctx,argv[0]));
+  return JS_UNDEFINED;
+}
+
 void game::installUi(JSContext* ctx) {
   JSValue global = JS_GetGlobalObject(ctx);
   JSValue ui     = JS_NewObject(ctx);
@@ -406,6 +412,7 @@ void game::installUi(JSContext* ctx) {
   js::fn(ctx,ui,"chatPush",   chatPush,1);
   js::fn(ctx,ui,"kick",       kick,2);
   js::fn(ctx,ui,"showDialog", showDialog,1);
+  js::fn(ctx,ui,"setNametags", setNametags, 1);
   js::fn(ctx,ui,"tab",        tab,2);
   js::fn(ctx,ui,"removeTab",  removeTab,1);
   js::fn(ctx,ui,"text",       text,1);

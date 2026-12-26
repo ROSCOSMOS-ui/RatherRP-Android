@@ -24,6 +24,7 @@ class ModMenu : public Tempest::Widget {
     void open();
     void close();
     void toggle();
+    static void setNametags(const std::string& data);
 
     void openChat();
     void closeChat();

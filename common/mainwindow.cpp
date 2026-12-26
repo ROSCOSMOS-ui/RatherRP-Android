@@ -1363,9 +1363,7 @@ uint64_t MainWindow::tick() {
     return 0;
     }
   else if(st!=Gothic::LoadState::Idle) {
-    if(st==Gothic::LoadState::Loading)
-      GameMusic::inst().setMusic(GameMusic::SysLoading); else
-      rootMenu.processMusicTheme();
+    GameMusic::inst().stopMusic();
     return 0;
     }
 

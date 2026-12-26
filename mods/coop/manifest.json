@@ -1,9 +1,9 @@
 {
   "id": "coop",
-  "name": "Rather RP",
-  "version": "0.4.0",
-  "author": "Rather",
-  "description": "Gothic 2 RP Multiplayer: real gold economy, DB inventory, skills sync, Mentor NPC & quests.",
+  "name": "Co-op",
+  "version": "0.1.0",
+  "author": "OpenGothic",
+  "description": "Play with friends: one player hosts, the others join. Players see each other and the characters of the world are the same for all of them.",
   "main": "index.js",
   "api": 1
 }
