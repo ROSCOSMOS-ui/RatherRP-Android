@@ -948,11 +948,7 @@ int AndroidInput::Controller::iconFor(const Mobile::Button& b) const {
       return controls.editingCombat() ? IconAttack : IconInteract;
     return hud.actionIcon;
     }
-
-  if(b.special==Mobile::Special::Chat)
-    return;
-
-  if(inventory) {
+if(inventory) {
     switch(b.key) {
       case Key::Enter:  return IconInvUse;
       case Key::Weapon: return hud.inventoryTransfer ? IconInvTransfer : IconInvDrop;
@@ -1018,6 +1014,9 @@ void AndroidInput::Controller::paintButton(Painter& p, Font& font, size_t index)
   const bool  inventory = controls.mode()==Mobile::Mode::Inventory;
   const float s         = controls.unit();
   auto        r         = b.rect;
+
+  if(b.special==Mobile::Special::Chat)
+    return;
 
   if(inventory) {
     paintInventoryButton(p,font,index);
