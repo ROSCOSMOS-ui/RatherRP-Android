@@ -4,14 +4,22 @@
 #include <mutex>
 
 namespace {
-std::mutex               chatMtx;
+std::mutex               bridgeMtx;
 std::vector<std::string> pendingChat;
+std::vector<std::string> pendingDialogs;
 }
 
 std::vector<std::string> RatherBridge::drainChat() {
-  std::lock_guard<std::mutex> lock(chatMtx);
+  std::lock_guard<std::mutex> lock(bridgeMtx);
   std::vector<std::string> out;
   out.swap(pendingChat);
+  return out;
+  }
+
+std::vector<std::string> RatherBridge::drainDialogResults() {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  std::vector<std::string> out;
+  out.swap(pendingDialogs);
   return out;
   }
 
@@ -19,12 +27,13 @@ std::vector<std::string> RatherBridge::drainChat() {
 #include <jni.h>
 
 namespace {
-JavaVM*   vm          = nullptr;
-jclass    haptics     = nullptr;
-jmethodID vibrateM    = nullptr;
-jclass    bridgeCls   = nullptr;
-jmethodID openChatM   = nullptr;
-jmethodID showKickM   = nullptr;
+JavaVM*   vm           = nullptr;
+jclass    haptics      = nullptr;
+jmethodID vibrateM     = nullptr;
+jclass    bridgeCls    = nullptr;
+jmethodID openChatM    = nullptr;
+jmethodID showKickM    = nullptr;
+jmethodID showDialogM  = nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -33,9 +42,21 @@ Java_org_opengothic_app_RatherBridge_nativeOnChatSend(JNIEnv* env, jclass, jstri
     return;
   const char* utf = env->GetStringUTFChars(jtext, nullptr);
   if(utf!=nullptr) {
-    std::lock_guard<std::mutex> lock(chatMtx);
+    std::lock_guard<std::mutex> lock(bridgeMtx);
     pendingChat.emplace_back(utf);
     env->ReleaseStringUTFChars(jtext, utf);
+    }
+  }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeOnDialogResult(JNIEnv* env, jclass, jstring jjson) {
+  if(jjson==nullptr)
+    return;
+  const char* utf = env->GetStringUTFChars(jjson, nullptr);
+  if(utf!=nullptr) {
+    std::lock_guard<std::mutex> lock(bridgeMtx);
+    pendingDialogs.emplace_back(utf);
+    env->ReleaseStringUTFChars(jjson, utf);
     }
   }
 
@@ -56,9 +77,10 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void*) {
 
   jclass bcls = env->FindClass("org/opengothic/app/RatherBridge");
   if(bcls!=nullptr) {
-    bridgeCls = static_cast<jclass>(env->NewGlobalRef(bcls));
-    openChatM = env->GetStaticMethodID(bridgeCls,"openChatInput","()V");
-    showKickM = env->GetStaticMethodID(bridgeCls,"showKickDialog","(Ljava/lang/String;Ljava/lang/String;)V");
+    bridgeCls   = static_cast<jclass>(env->NewGlobalRef(bcls));
+    openChatM   = env->GetStaticMethodID(bridgeCls,"openChatInput","()V");
+    showKickM   = env->GetStaticMethodID(bridgeCls,"showKickDialog","(Ljava/lang/String;Ljava/lang/String;)V");
+    showDialogM = env->GetStaticMethodID(bridgeCls,"showDialog","(Ljava/lang/String;)V");
     env->DeleteLocalRef(bcls);
     }
   if(env->ExceptionCheck())
@@ -122,8 +144,28 @@ void RatherBridge::showKick(const std::string& title, const std::string& message
   if(attached)
     vm->DetachCurrentThread();
   }
+
+void RatherBridge::showDialog(const std::string& json) {
+  if(vm==nullptr || bridgeCls==nullptr || showDialogM==nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
+      return;
+    attached = true;
+    }
+  jstring jj = env->NewStringUTF(json.c_str());
+  env->CallStaticVoidMethod(bridgeCls,showDialogM,jj);
+  env->DeleteLocalRef(jj);
+  if(env->ExceptionCheck())
+    env->ExceptionClear();
+  if(attached)
+    vm->DetachCurrentThread();
+  }
 #else
 void Haptics::vibrate(int, int) {}
 void RatherBridge::openChat() {}
 void RatherBridge::showKick(const std::string&, const std::string&) {}
+void RatherBridge::showDialog(const std::string&) {}
 #endif

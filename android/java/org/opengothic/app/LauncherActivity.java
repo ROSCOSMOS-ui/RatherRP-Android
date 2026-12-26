@@ -10,6 +10,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -22,6 +23,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
@@ -697,55 +699,93 @@ public final class LauncherActivity extends Activity {
                 .show();
     }
 
+    private RippleDrawable ratherBtnBg(int topCol, int botCol, int strokeCol, int radDp) {
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {topCol, botCol});
+        g.setStroke(dp(1), strokeCol);
+        g.setCornerRadius(dp(radDp));
+        return new RippleDrawable(ColorStateList.valueOf(0x38b8d6ce), g, null);
+    }
+
+    private void animateRatherButton(View v) {
+        v.setOnTouchListener((view, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(85).start();
+            } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(130).start();
+            }
+            return false;
+        });
+    }
+
     private View buildUi() {
-        // Приглушённые серо-зелёно-синие тона Rather
-        final int COL_TEXT      = 0xffdce4e2;
-        final int COL_MUTED     = 0xff91a5a3;
-        final int COL_CARD_BG   = 0xcc12191d;
-        final int COL_CARD_STR  = 0xaa4d6866;
-        final int COL_BTN_BG    = 0xff46655d;
-        final int COL_BTN_STR   = 0xff7da197;
-        final int COL_SEC_BG    = 0xbb182228;
-        final int COL_SEC_STR   = 0x99536d73;
+        final int COL_TEXT      = 0xffe4ecea;
+        final int COL_MUTED     = 0xff93a8a6;
+        final int COL_CARD_BG   = 0xd411181c;
+        final int COL_CARD_STR  = 0xbb4f6b69;
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xff0d1215);
+        root.setBackgroundColor(0xff0b1013);
 
-        // Полноэкранный арт (с логотипом RATHER на самой картинке)
-        ImageView bg = new ImageView(this);
-        bg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        // Полноэкранный фон с привязкой к верхнему краю (логотип RATHER никогда не обрезается!)
+        final ImageView bg = new ImageView(this);
+        bg.setScaleType(ImageView.ScaleType.MATRIX);
+        Bitmap bmp = null;
         try (InputStream in = getAssets().open("rather_bg.jpg")) {
-            bg.setImageBitmap(BitmapFactory.decodeStream(in));
+            bmp = BitmapFactory.decodeStream(in);
         } catch (IOException ignored) {}
+        final Bitmap bgBmp = bmp;
+        if (bgBmp != null) {
+            bg.setImageBitmap(bgBmp);
+            bg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or_, ob) -> {
+                int vw = r - l, vh = b - t;
+                if (vw <= 0 || vh <= 0) return;
+                float bw = bgBmp.getWidth(), bh = bgBmp.getHeight();
+                float scale = Math.max(vw / bw, vh / bh);
+                float dx = (vw - bw * scale) * 0.5f;
+                float dy = 0f;
+                Matrix mat = new Matrix();
+                mat.setScale(scale, scale);
+                mat.postTranslate(dx, dy);
+                bg.setImageMatrix(mat);
+            });
+        }
         root.addView(bg, new FrameLayout.LayoutParams(-1, -1));
 
-        // Лёгкая приглушённая виньетка снизу и справа для читаемости панели
+        // Мягкая кинематографичная виньетка
         View shade = new View(this);
         shade.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
-                new int[] {0x1810161a, 0x4410181c, 0xaa0d1418}));
+                new int[] {0x1010161a, 0x3810181c, 0x990b1216}));
         root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
 
-        // Кнопка «Настройки» в правом верхнем углу
+        // Кнопка «Настройки» с анимацией
         Button settingsBtn = new Button(this);
         settingsBtn.setText("Настройки");
+        settingsBtn.setTextSize(14);
         settingsBtn.setTextColor(COL_TEXT);
         settingsBtn.setAllCaps(false);
-        settingsBtn.setBackground(round(COL_SEC_BG, COL_SEC_STR, dp(1), dp(10)));
-        settingsBtn.setPadding(dp(18), dp(8), dp(18), dp(8));
+        settingsBtn.setBackground(ratherBtnBg(0xcc1f2b31, 0xcc131c20, 0xaa557075, 12));
+        settingsBtn.setPadding(dp(20), dp(9), dp(20), dp(9));
+        settingsBtn.setElevation(dp(4));
+        animateRatherButton(settingsBtn);
         settingsBtn.setOnClickListener(v -> showRatherSettings());
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
         sp.setMargins(0, dp(18), dp(22), 0);
         root.addView(settingsBtn, sp);
 
-        // Аккуратная карточка входа в правом нижнем углу (не закрывает логотип и сцену боя)
+        // Современная карточка входа с плавной анимацией появления
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(20), dp(16), dp(20), dp(16));
-        card.setBackground(round(COL_CARD_BG, COL_CARD_STR, dp(1), dp(14)));
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(330), -2, Gravity.BOTTOM | Gravity.END);
-        cp.setMargins(0, 0, dp(22), dp(20));
+        card.setBackground(round(COL_CARD_BG, COL_CARD_STR, dp(1), dp(16)));
+        card.setElevation(dp(8));
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(325), -2, Gravity.BOTTOM | Gravity.END);
+        cp.setMargins(0, 0, dp(22), dp(18));
         root.addView(card, cp);
+
+        card.setAlpha(0f);
+        card.setTranslationY(dp(22));
+        card.animate().alpha(1f).translationY(0f).setDuration(320).start();
 
         TextView nickLabel = text("Никнейм", 12, COL_MUTED);
         card.addView(nickLabel);
@@ -753,11 +793,12 @@ public final class LauncherActivity extends Activity {
         final EditText nickInput = new EditText(this);
         nickInput.setSingleLine(true);
         nickInput.setHint("Введи никнейм...");
+        nickInput.setTextSize(15);
         nickInput.setTextColor(COL_TEXT);
-        nickInput.setHintTextColor(0xff6b7f7e);
+        nickInput.setHintTextColor(0xff6b807f);
         nickInput.setText(prefs.getString("rather_nick", "Player"));
-        nickInput.setBackground(round(0x880b1013, 0x88486264, dp(1), dp(8)));
-        nickInput.setPadding(dp(12), dp(8), dp(12), dp(8));
+        nickInput.setBackground(round(0xaa0a0f12, 0x994a6668, dp(1), dp(10)));
+        nickInput.setPadding(dp(14), dp(10), dp(14), dp(10));
         LinearLayout.LayoutParams nickP = new LinearLayout.LayoutParams(-1, -2);
         nickP.setMargins(0, dp(5), 0, dp(10));
         card.addView(nickInput, nickP);
@@ -769,10 +810,12 @@ public final class LauncherActivity extends Activity {
 
         ratherPickFolderBtn = new Button(this);
         ratherPickFolderBtn.setText("Выбрать папку Gothic II");
+        ratherPickFolderBtn.setTextSize(14);
         ratherPickFolderBtn.setTextColor(COL_TEXT);
         ratherPickFolderBtn.setAllCaps(false);
-        ratherPickFolderBtn.setBackground(round(0xaa23363a, 0xff5a7d80, dp(1), dp(10)));
-        ratherPickFolderBtn.setPadding(dp(14), dp(8), dp(14), dp(8));
+        ratherPickFolderBtn.setBackground(ratherBtnBg(0xdd283d42, 0xdd1b2b30, 0xff5e8487, 12));
+        ratherPickFolderBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
+        animateRatherButton(ratherPickFolderBtn);
         ratherPickFolderBtn.setOnClickListener(v -> pickFolder(1));
         LinearLayout.LayoutParams pfP = new LinearLayout.LayoutParams(-1, -2);
         pfP.setMargins(0, 0, 0, dp(10));
@@ -781,10 +824,12 @@ public final class LauncherActivity extends Activity {
         Button playRather = new Button(this);
         playRather.setText("ИГРАТЬ");
         playRather.setTextSize(16);
-        playRather.setTextColor(0xffeaf2f0);
+        playRather.setTextColor(0xfff0f7f5);
         playRather.setTypeface(Typeface.DEFAULT_BOLD);
-        playRather.setBackground(round(COL_BTN_BG, COL_BTN_STR, dp(1), dp(10)));
-        playRather.setPadding(dp(18), dp(10), dp(18), dp(10));
+        playRather.setBackground(ratherBtnBg(0xff52776d, 0xff3b5851, 0xff86aba1, 12));
+        playRather.setPadding(dp(18), dp(11), dp(18), dp(11));
+        playRather.setElevation(dp(4));
+        animateRatherButton(playRather);
         playRather.setOnClickListener(v -> {
             String nick = nickInput.getText().toString().trim();
             if (nick.isEmpty()) nick = "Player";

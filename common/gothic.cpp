@@ -447,6 +447,8 @@ void Gothic::setSoundOutputPaused(bool paused) {
   }
 
 void Gothic::pushPause() {
+  // Rather RP: never pause
+  return;
   pauseSum++;
   }
 

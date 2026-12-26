@@ -76,23 +76,6 @@ events.on("shutdown", () => coop.leave());
 console.log("Rather RP v0.5 ready");
 
 
-// === Rather RP SAMP Chat Bridge ===
-if (typeof events !== "undefined" && typeof events.on === "function") {
-  events.on("chat:send", (text) => {
-    const t = String(text || "").trim();
-    if (!t) return;
-    if (typeof sendChat === "function") {
-      sendChat(t);
-    } else if (typeof send === "function") {
-      send({ type: "chat", text: t });
-    }
-  });
-}
-if (typeof ui !== "undefined" && typeof ui.chatPush === "function") {
-  ui.chatPush("Подключено, нажмите на чат чтобы открыть!");
-}
-
-
 // === Rather RP Offline / Kick Guard ===
 let __ratherKickGuard = 0;
 if (typeof timers !== "undefined" && typeof timers.setInterval === "function") {
@@ -109,3 +92,52 @@ if (typeof timers !== "undefined" && typeof timers.setInterval === "function") {
     }
   }, 4000);
 }
+
+// === Rather RP SAMP Chat & Dialog Bridge ===
+if (typeof events !== "undefined" && typeof events.on === "function") {
+  events.on("chat:send", (text) => {
+    const t = String(text || "").trim();
+    if (!t) return;
+    if (t === "/house" && typeof ui !== "undefined" && typeof ui.showDialog === "function") {
+      ui.showDialog(JSON.stringify({
+        id: "house_demo",
+        type: "list",
+        title: "Недвижимость Хориниса",
+        subtitle: "Выбери дом для покупки",
+        items: [
+          { id: "house_port", title: "Хижина в порту", sub: "500 золота • Свободна" },
+          { id: "house_market", title: "Дом у рыночной площади", sub: "2000 золота • Свободен" },
+          { id: "house_upper", title: "Особняк в верхнем квартале", sub: "5000 золота • Свободен" }
+        ],
+        cancel: "Закрыть"
+      }));
+      return;
+    }
+    const nick = (typeof cfg !== "undefined" && cfg && cfg.nick) ? cfg.nick :
+                 (typeof myName !== "undefined" && myName) ? myName : "Player";
+    if (!t.startsWith("/") && typeof ui !== "undefined" && typeof ui.chatPush === "function") {
+      ui.chatPush(nick + " говорит: " + t);
+    }
+    if (typeof sendPacket === "function") sendPacket({ type: "chat", text: t });
+    else if (typeof sendMsg === "function") sendMsg({ type: "chat", text: t });
+    else if (typeof send === "function") send({ type: "chat", text: t });
+    else if (typeof sock !== "undefined" && sock && typeof sock.send === "function") {
+      sock.send(JSON.stringify({ type: "chat", text: t }));
+    }
+  });
+
+  events.on("dialog:result", (raw) => {
+    try {
+      const r = JSON.parse(String(raw || "{}"));
+      if (r.id === "house_demo" && r.button === 1 && typeof ui !== "undefined" && typeof ui.chatPush === "function") {
+        ui.chatPush("[Rather] Выбран дом: " + r.itemId + " (позиция #" + r.index + ")");
+      }
+      if (typeof sendPacket === "function") sendPacket({ type: "dialog_res", result: r });
+      else if (typeof send === "function") send({ type: "dialog_res", result: r });
+    } catch (e) {}
+  });
+}
+if (typeof ui !== "undefined" && typeof ui.chatPush === "function") {
+  ui.chatPush("Подключено, нажмите на чат чтобы открыть!");
+}
+

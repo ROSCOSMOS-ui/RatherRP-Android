@@ -3,25 +3,43 @@ package org.opengothic.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.lang.ref.WeakReference;
 
-/** Native Android chat keyboard & kick/error dialog for Rather RP. */
+/** Native Android chat bar, kick screen, and custom RP dialog system for Rather. */
 public final class RatherBridge {
     private static volatile WeakReference<Activity> activityRef = new WeakReference<>(null);
     private static volatile boolean chatDialogOpen = false;
     private static volatile boolean kickDialogOpen = false;
+    private static volatile boolean customDialogOpen = false;
+
+    private static final int COL_BG       = 0xF011181C;
+    private static final int COL_CARD     = 0xFF172126;
+    private static final int COL_STROKE   = 0xFF4B6665;
+    private static final int COL_ACCENT   = 0xFF45665E;
+    private static final int COL_ACCENT_S = 0xFF7CA197;
+    private static final int COL_TEXT     = 0xFFE2EAE8;
+    private static final int COL_MUTED    = 0xFF8FA4A2;
 
     private RatherBridge() {}
 
@@ -29,16 +47,38 @@ public final class RatherBridge {
         activityRef = new WeakReference<>(activity);
         chatDialogOpen = false;
         kickDialogOpen = false;
+        customDialogOpen = false;
     }
 
     private static native void nativeOnChatSend(String text);
+    private static native void nativeOnDialogResult(String jsonResult);
 
-    private static GradientDrawable box(int fill, int stroke, int rad) {
+    private static int dp(Context c, int v) {
+        return Math.round(v * c.getResources().getDisplayMetrics().density);
+    }
+
+    private static GradientDrawable box(int fill, int stroke, int rad, int strokePx) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(fill);
-        d.setStroke(2, stroke);
+        if (strokePx > 0) d.setStroke(strokePx, stroke);
         d.setCornerRadius(rad);
         return d;
+    }
+
+    private static RippleDrawable rippleBox(int fill, int stroke, int rad, int strokePx) {
+        GradientDrawable base = box(fill, stroke, rad, strokePx);
+        return new RippleDrawable(ColorStateList.valueOf(0x33A8C8C0), base, null);
+    }
+
+    private static void pressAnim(View v) {
+        v.setOnTouchListener((view, ev) -> {
+            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
+                view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).start();
+            } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+            }
+            return false;
+        });
     }
 
     public static void openChatInput() {
@@ -54,30 +94,50 @@ public final class RatherBridge {
             LinearLayout root = new LinearLayout(act);
             root.setOrientation(LinearLayout.HORIZONTAL);
             root.setGravity(Gravity.CENTER_VERTICAL);
-            root.setPadding(24, 18, 24, 18);
-            root.setBackground(box(0xEE141B1F, 0xFF56706E, 18));
+            root.setPadding(dp(act, 12), dp(act, 8), dp(act, 10), dp(act, 8));
+            root.setBackground(box(COL_BG, COL_STROKE, dp(act, 16), dp(act, 1)));
 
             final EditText input = new EditText(act);
             input.setSingleLine(true);
-            input.setHint("Написать в чат...");
-            input.setTextColor(0xFFDCE5E3);
-            input.setHintTextColor(0xFF7D9190);
+            input.setHint("Сообщение или /команда...");
+            input.setTextSize(15);
+            input.setTextColor(COL_TEXT);
+            input.setHintTextColor(0xFF6F8483);
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-            input.setBackground(box(0xAA0C1114, 0xFF425958, 12));
-            input.setPadding(24, 16, 24, 16);
+            input.setBackground(box(0xCC0A0F12, 0x99425B5C, dp(act, 12), dp(act, 1)));
+            input.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.f);
-            ip.setMargins(0, 0, 16, 0);
+            ip.setMargins(0, 0, dp(act, 8), 0);
             root.addView(input, ip);
 
             Button sendBtn = new Button(act);
             sendBtn.setText("Отпр.");
+            sendBtn.setTextSize(14);
             sendBtn.setAllCaps(false);
-            sendBtn.setTextColor(0xFFE8F0EE);
+            sendBtn.setTextColor(0xFFF0F6F4);
             sendBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            sendBtn.setBackground(box(0xFF47665E, 0xFF7FA39A, 12));
-            sendBtn.setPadding(28, 12, 28, 12);
-            root.addView(sendBtn);
+            sendBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 12), dp(act, 1)));
+            sendBtn.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
+            sendBtn.setMinHeight(0);
+            sendBtn.setMinimumHeight(0);
+            pressAnim(sendBtn);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            sp.setMargins(0, 0, dp(act, 6), 0);
+            root.addView(sendBtn, sp);
+
+            Button closeBtn = new Button(act);
+            closeBtn.setText("✕");
+            closeBtn.setTextSize(14);
+            closeBtn.setTextColor(COL_MUTED);
+            closeBtn.setBackground(rippleBox(0xAA1C262B, 0x88445A5E, dp(act, 12), dp(act, 1)));
+            closeBtn.setPadding(dp(act, 12), dp(act, 8), dp(act, 12), dp(act, 8));
+            closeBtn.setMinWidth(0);
+            closeBtn.setMinimumWidth(0);
+            closeBtn.setMinHeight(0);
+            closeBtn.setMinimumHeight(0);
+            pressAnim(closeBtn);
+            root.addView(closeBtn);
 
             final AlertDialog dlg = new AlertDialog.Builder(act)
                     .setView(root)
@@ -92,6 +152,7 @@ public final class RatherBridge {
             };
 
             sendBtn.setOnClickListener(v -> submit.run());
+            closeBtn.setOnClickListener(v -> dlg.dismiss());
             input.setOnEditorActionListener((v, actionId, event) -> {
                 if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
                     submit.run();
@@ -108,9 +169,16 @@ public final class RatherBridge {
                 SystemUi.hideBars(act);
             });
 
-            if (dlg.getWindow() != null) {
-                dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-                dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            Window win = dlg.getWindow();
+            if (win != null) {
+                win.setBackgroundDrawableResource(android.R.color.transparent);
+                win.setDimAmount(0.25f);
+                WindowManager.LayoutParams lp = win.getAttributes();
+                lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                lp.y = dp(act, 10);
+                lp.width = WindowManager.LayoutParams.MATCH_PARENT;
+                win.setAttributes(lp);
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             }
             dlg.show();
             input.requestFocus();
@@ -118,7 +186,201 @@ public final class RatherBridge {
                 InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
                 if (imm != null)
                     imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-            }, 80);
+            }, 60);
+        });
+    }
+
+    public static void showDialog(final String jsonStr) {
+        final Activity act = activityRef.get();
+        if (act == null || act.isFinishing() || customDialogOpen)
+            return;
+        customDialogOpen = true;
+        act.runOnUiThread(() -> {
+            if (act.isFinishing()) {
+                customDialogOpen = false;
+                return;
+            }
+            try {
+                final JSONObject cfg = new JSONObject(jsonStr);
+                final String id       = cfg.optString("id", "dialog");
+                final String type     = cfg.optString("type", "info");
+                final String title    = cfg.optString("title", "Rather");
+                final String subtitle = cfg.optString("subtitle", cfg.optString("text", ""));
+                final String okText   = cfg.optString("ok", "Выбрать");
+                final String cancelTx = cfg.optString("cancel", "Закрыть");
+
+                LinearLayout root = new LinearLayout(act);
+                root.setOrientation(LinearLayout.VERTICAL);
+                root.setPadding(dp(act, 20), dp(act, 18), dp(act, 20), dp(act, 16));
+                root.setBackground(box(COL_BG, COL_STROKE, dp(act, 18), dp(act, 1)));
+
+                TextView tvTitle = new TextView(act);
+                tvTitle.setText(title);
+                tvTitle.setTextSize(18);
+                tvTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+                tvTitle.setTextColor(COL_TEXT);
+                root.addView(tvTitle);
+
+                if (!subtitle.isEmpty()) {
+                    TextView tvSub = new TextView(act);
+                    tvSub.setText(subtitle);
+                    tvSub.setTextSize(13);
+                    tvSub.setTextColor(COL_MUTED);
+                    tvSub.setPadding(0, dp(act, 6), 0, dp(act, 12));
+                    root.addView(tvSub);
+                }
+
+                final AlertDialog dlg = new AlertDialog.Builder(act)
+                        .setView(root)
+                        .setCancelable(true)
+                        .create();
+
+                final boolean[] answered = {false};
+                final Runnable sendCancel = () -> {
+                    if (answered[0]) return;
+                    answered[0] = true;
+                    try {
+                        JSONObject res = new JSONObject();
+                        res.put("id", id);
+                        res.put("button", 0);
+                        res.put("index", -1);
+                        res.put("itemId", "");
+                        res.put("input", "");
+                        nativeOnDialogResult(res.toString());
+                    } catch (Exception ignored) {}
+                };
+
+                EditText inputField = null;
+
+                if ("list".equals(type)) {
+                    ScrollView sv = new ScrollView(act);
+                    LinearLayout list = new LinearLayout(act);
+                    list.setOrientation(LinearLayout.VERTICAL);
+                    sv.addView(list);
+                    LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, dp(act, 175));
+                    svp.setMargins(0, dp(act, 4), 0, dp(act, 12));
+                    root.addView(sv, svp);
+
+                    JSONArray items = cfg.optJSONArray("items");
+                    if (items != null) {
+                        for (int i = 0; i < items.length(); ++i) {
+                            final int idx = i;
+                            JSONObject it = items.optJSONObject(i);
+                            final String itemId    = it != null ? it.optString("id", String.valueOf(i)) : String.valueOf(i);
+                            final String itemTitle = it != null ? it.optString("title", items.optString(i)) : items.optString(i);
+                            final String itemSub   = it != null ? it.optString("sub", "") : "";
+
+                            LinearLayout row = new LinearLayout(act);
+                            row.setOrientation(LinearLayout.VERTICAL);
+                            row.setPadding(dp(act, 14), dp(act, 10), dp(act, 14), dp(act, 10));
+                            row.setBackground(rippleBox(COL_CARD, 0x88445E5E, dp(act, 12), dp(act, 1)));
+                            pressAnim(row);
+
+                            TextView rt = new TextView(act);
+                            rt.setText(itemTitle);
+                            rt.setTextSize(14);
+                            rt.setTypeface(Typeface.DEFAULT_BOLD);
+                            rt.setTextColor(COL_TEXT);
+                            row.addView(rt);
+
+                            if (!itemSub.isEmpty()) {
+                                TextView rs = new TextView(act);
+                                rs.setText(itemSub);
+                                rs.setTextSize(12);
+                                rs.setTextColor(0xFF7FA898);
+                                row.addView(rs);
+                            }
+
+                            row.setOnClickListener(v -> {
+                                answered[0] = true;
+                                dlg.dismiss();
+                                try {
+                                    JSONObject res = new JSONObject();
+                                    res.put("id", id);
+                                    res.put("button", 1);
+                                    res.put("index", idx);
+                                    res.put("itemId", itemId);
+                                    res.put("input", "");
+                                    nativeOnDialogResult(res.toString());
+                                } catch (Exception ignored) {}
+                            });
+
+                            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
+                            rp.setMargins(0, 0, 0, dp(act, 8));
+                            list.addView(row, rp);
+                        }
+                    }
+                } else if ("input".equals(type)) {
+                    inputField = new EditText(act);
+                    inputField.setSingleLine(true);
+                    inputField.setHint(cfg.optString("hint", "Введите значение..."));
+                    inputField.setTextColor(COL_TEXT);
+                    inputField.setHintTextColor(0xFF6F8483);
+                    inputField.setBackground(box(0xCC0A0F12, COL_STROKE, dp(act, 10), dp(act, 1)));
+                    inputField.setPadding(dp(act, 12), dp(act, 10), dp(act, 12), dp(act, 10));
+                    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, -2);
+                    ip.setMargins(0, dp(act, 4), 0, dp(act, 14));
+                    root.addView(inputField, ip);
+                }
+
+                final EditText finalInput = inputField;
+                LinearLayout btns = new LinearLayout(act);
+                btns.setOrientation(LinearLayout.HORIZONTAL);
+                btns.setGravity(Gravity.END);
+
+                Button btnCancel = new Button(act);
+                btnCancel.setText(cancelTx);
+                btnCancel.setAllCaps(false);
+                btnCancel.setTextColor(COL_MUTED);
+                btnCancel.setBackground(rippleBox(0xFF1F2B30, 0xFF475F63, dp(act, 10), dp(act, 1)));
+                btnCancel.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
+                pressAnim(btnCancel);
+                btnCancel.setOnClickListener(v -> {
+                    dlg.dismiss();
+                    sendCancel.run();
+                });
+                btns.addView(btnCancel);
+
+                if (!"list".equals(type)) {
+                    Button btnOk = new Button(act);
+                    btnOk.setText(okText);
+                    btnOk.setAllCaps(false);
+                    btnOk.setTextColor(0xFFF0F6F4);
+                    btnOk.setTypeface(Typeface.DEFAULT_BOLD);
+                    btnOk.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 10), dp(act, 1)));
+                    btnOk.setPadding(dp(act, 18), dp(act, 8), dp(act, 18), dp(act, 8));
+                    pressAnim(btnOk);
+                    LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(-2, -2);
+                    op.setMargins(dp(act, 10), 0, 0, 0);
+                    btnOk.setOnClickListener(v -> {
+                        answered[0] = true;
+                        String val = finalInput != null ? finalInput.getText().toString().trim() : "";
+                        dlg.dismiss();
+                        try {
+                            JSONObject res = new JSONObject();
+                            res.put("id", id);
+                            res.put("button", 1);
+                            res.put("index", 0);
+                            res.put("itemId", "");
+                            res.put("input", val);
+                            nativeOnDialogResult(res.toString());
+                        } catch (Exception ignored) {}
+                    });
+                    btns.addView(btnOk, op);
+                }
+                root.addView(btns);
+
+                dlg.setOnDismissListener(d -> {
+                    customDialogOpen = false;
+                    sendCancel.run();
+                    SystemUi.hideBars(act);
+                });
+                if (dlg.getWindow() != null)
+                    dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+                dlg.show();
+            } catch (Exception e) {
+                customDialogOpen = false;
+            }
         });
     }
 
@@ -134,21 +396,21 @@ public final class RatherBridge {
             }
             LinearLayout boxLayout = new LinearLayout(act);
             boxLayout.setOrientation(LinearLayout.VERTICAL);
-            boxLayout.setPadding(36, 30, 36, 26);
-            boxLayout.setBackground(box(0xF2141B1F, 0xFF56706E, 22));
+            boxLayout.setPadding(dp(act, 22), dp(act, 18), dp(act, 22), dp(act, 16));
+            boxLayout.setBackground(box(COL_BG, COL_STROKE, dp(act, 18), dp(act, 1)));
 
             TextView tvTitle = new TextView(act);
             tvTitle.setText(title == null || title.isEmpty() ? "Нет соединения" : title);
-            tvTitle.setTextSize(19);
+            tvTitle.setTextSize(18);
             tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
-            tvTitle.setTextColor(0xFFDCE5E3);
+            tvTitle.setTextColor(COL_TEXT);
             boxLayout.addView(tvTitle);
 
             TextView tvMsg = new TextView(act);
             tvMsg.setText(message == null || message.isEmpty() ? "Сервер недоступен или нет подключения к интернету." : message);
-            tvMsg.setTextSize(14);
-            tvMsg.setTextColor(0xFFA0B3B1);
-            tvMsg.setPadding(0, 14, 0, 26);
+            tvMsg.setTextSize(13);
+            tvMsg.setTextColor(COL_MUTED);
+            tvMsg.setPadding(0, dp(act, 8), 0, dp(act, 16));
             boxLayout.addView(tvMsg);
 
             LinearLayout btns = new LinearLayout(act);
@@ -158,11 +420,12 @@ public final class RatherBridge {
             Button retry = new Button(act);
             retry.setText("Повторить");
             retry.setAllCaps(false);
-            retry.setTextColor(0xFFDCE5E3);
-            retry.setBackground(box(0xFF28373C, 0xFF5A7378, 12));
-            retry.setPadding(26, 12, 26, 12);
-            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            rp.setMargins(0, 0, 14, 0);
+            retry.setTextColor(COL_TEXT);
+            retry.setBackground(rippleBox(0xFF233238, 0xFF567275, dp(act, 10), dp(act, 1)));
+            retry.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
+            pressAnim(retry);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
+            rp.setMargins(0, 0, dp(act, 10), 0);
             btns.addView(retry, rp);
 
             Button exit = new Button(act);
@@ -170,8 +433,9 @@ public final class RatherBridge {
             exit.setAllCaps(false);
             exit.setTextColor(0xFFF0E8E8);
             exit.setTypeface(Typeface.DEFAULT_BOLD);
-            exit.setBackground(box(0xFF6B3C3A, 0xFF9C5D5A, 12));
-            exit.setPadding(26, 12, 26, 12);
+            exit.setBackground(rippleBox(0xFF6B3C3A, 0xFF9C5D5A, dp(act, 10), dp(act, 1)));
+            exit.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
+            pressAnim(exit);
             btns.addView(exit);
             boxLayout.addView(btns);
 

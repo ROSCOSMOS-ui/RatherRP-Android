@@ -105,7 +105,12 @@ void ModMenu::refresh() {
       return JS_NewString(ctx, msg.c_str());
       });
     }
-  const bool showHud = Gothic::inst().isInGame() && !Gothic::inst().isPause();
+  for(const auto& res : RatherBridge::drainDialogResults()) {
+    Scripting::ModHost::inst().emit("dialog:result", [res](JSContext* ctx) {
+      return JS_NewString(ctx, res.c_str());
+      });
+    }
+  const bool showHud = Gothic::inst().isInGame();
   const bool need    = active || chatOpen || showHud;
   if(isVisible()!=need)
     setVisible(need);
