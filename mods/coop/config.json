@@ -1,0 +1,8 @@
+{
+  "serverName": "Rather Gothic 2 RP",
+  "host": "127.0.0.1",
+  "port": 7777,
+  "autoConnect": true,
+  "spawnWaypoint": "NW_CITY_ENTRANCE_01",
+  "worldZen": "NEWWORLD\\NEWWORLD.ZEN"
+}

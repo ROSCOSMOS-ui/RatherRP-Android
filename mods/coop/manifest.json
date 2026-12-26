@@ -1,0 +1,9 @@
+{
+  "id": "coop",
+  "name": "Rather RP",
+  "version": "0.4.0",
+  "author": "Rather",
+  "description": "Gothic 2 RP Multiplayer: real gold economy, DB inventory, skills sync, Mentor NPC & quests.",
+  "main": "index.js",
+  "api": 1
+}

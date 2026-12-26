@@ -1,0 +1,38 @@
+[submodule "lib/Tempest"]
+	path = lib/Tempest
+	url = https://github.com/Try/Tempest.git
+[submodule "lib/bullet3"]
+	path = lib/bullet3
+	url = https://github.com/bulletphysics/bullet3.git
+[submodule "lib/TinySoundFont"]
+	path = lib/TinySoundFont
+	url = https://github.com/schellingb/TinySoundFont.git
+[submodule "lib/ZenKit"]
+	path = lib/ZenKit
+  url = https://github.com/GothicKit/ZenKit.git
+[submodule "lib/dmusic"]
+	path = lib/dmusic
+	url = https://github.com/GothicKit/dmusic.git
+[submodule "lib/rapidjson"]
+	path = lib/rapidjson
+	url = https://github.com/Tencent/rapidjson.git
+[submodule "lib/quickjs"]
+	path = lib/quickjs
+	url = https://github.com/quickjs-ng/quickjs.git
+[submodule "lib/imgui"]
+	path = lib/imgui
+	url = https://github.com/ocornut/imgui.git
+[submodule "nb"]
+	path = nb
+	url = https://github.com/matixds99/OpenGothic-Android.git
+	branch = touch-ui
+[submodule "g3"]
+	path = g3
+	url = https://github.com/matixds99/Gothic-3-Android.git
+	branch = dev
+[submodule "lib/libadrenotools"]
+	path = lib/libadrenotools
+	url = https://github.com/bylaws/libadrenotools.git
+[submodule "lib/volk"]
+	path = lib/volk
+	url = https://github.com/zeux/volk.git

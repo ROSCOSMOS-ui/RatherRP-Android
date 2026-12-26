@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Downloads of the games from Steam go on when the screen is gone -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- A game folder of the phone is played from as it is (the launcher, "Use a folder on the phone"): Android 11 and newer ask for the
+         access to all the files in the settings, older ones for the storage permission -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- The speech synthesizer of the phone (Tts.java, the dialogue reader of the mods): Android 11 and newer show the service only to the
+         applications that name it here -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+    <uses-feature android:name="android.hardware.vulkan.level" android:version="0" android:required="true" />
+    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x00401000" android:required="true" />
+    <!-- The servers of the content of Steam answer on plain HTTP too: the data is encrypted and checked by Steam's own hashes -->
+    <!-- userLandscape: landscape both ways, the screen turns by 180 degrees with the auto-rotate of the phone (a pad that is clamped to the phone the other way up); when the user has locked the rotation, it stays -->
+    <application android:label="OpenGothic" android:icon="@mipmap/ic_launcher" android:appCategory="game" android:hasCode="true" android:allowBackup="false" android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
+        android:usesCleartextTraffic="true"
+        android:resizeableActivity="true"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <!-- simpleperf and perfetto may measure the release build over adb (the time of the frames on the phones of the testers);
+             it changes nothing for the player, a debug build would measure a slower game -->
+        <profileable android:shell="true" />
+        <!-- The ZIP of the logs that "Share the log" sends (Logs.zip): read only, for the application that the player chooses -->
+        <provider android:name="org.opengothic.app.LogProvider" android:authorities="org.opengothic.mobile.logs"
+            android:exported="false" android:grantUriPermissions="true" />
+        <!-- Imports the game files and starts the game -->
+        <activity android:name="org.opengothic.app.LauncherActivity" android:exported="true"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- Mods: adding of zip files and the choice of the mods that start with the game -->
+        <activity android:name="org.opengothic.app.ModsActivity" android:exported="false"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- Mods of Gothic from the database of Spine: browsing, download, play -->
+        <activity android:name="org.opengothic.app.SpineActivity" android:exported="false"
+            android:screenOrientation="userLandscape" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- The page of a mod of Spine: pictures, description, opinions, the check for Ikarus and LeGo -->
+        <activity android:name="org.opengothic.app.SpineDetailsActivity" android:exported="false"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- The saves of the downloaded mods of Spine: export to a ZIP and import from one -->
+        <activity android:name="org.opengothic.app.SpineSavesActivity" android:exported="false"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name="org.opengothic.app.SpineDownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- Mods of Gothic from sefaris.eu: the list, the install from Google Drive, a ZIP file or a folder, play -->
+        <activity android:name="org.opengothic.app.SefarisActivity" android:exported="false"
+            android:screenOrientation="userLandscape" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- A page of download (ModDB, MediaFire...) in a browser of the app: the file that it starts to download is taken by the app -->
+        <activity android:name="org.opengothic.app.SefarisWebActivity" android:exported="false"
+            android:screenOrientation="userLandscape"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name="org.opengothic.app.SefarisService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- The login to Steam, the first screen when nobody is signed in -->
+        <activity android:name="org.opengothic.app.SteamLoginActivity" android:exported="false"
+            android:screenOrientation="userLandscape" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+        <service android:name="org.opengothic.app.SteamDownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+        <!-- Runs in its own process, the launcher stays alive when the game exits -->
+        <activity android:name="org.opengothic.app.GameActivity" android:exported="false" android:process=":game"
+            android:screenOrientation="userLandscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="Gothic2Notr" />
+        </activity>
+        <!-- Gothic II New Balance: the engine of the mod (nb/, libGothic2NotrNB.so) in a process of its own -->
+        <activity android:name="org.opengothic.app.NbGameActivity" android:exported="false" android:process=":nb"
+            android:screenOrientation="userLandscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="Gothic2NotrNB" />
+        </activity>
+        <!-- Gothic 3: the port of matixds99/Gothic-3-Android (g3/, libgothic3.so), a Tempest engine of its own, in a process of its own -->
+        <activity android:name="org.opengothic.app.Gothic3GameActivity" android:exported="false" android:process=":g3"
+            android:screenOrientation="userLandscape"
+            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode">
+            <meta-data android:name="android.app.lib_name" android:value="gothic3" />
+        </activity>
+        <!-- The installer of New Balance (NewBalanceMod.exe + *.bin) unpacked on the phone (NbInstaller.java) -->
+        <service android:name="org.opengothic.app.NbInstallService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
+    </application>
+</manifest>

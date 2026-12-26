@@ -1,0 +1,82 @@
+#include "touchdamage.h"
+
+#include <Tempest/Log>
+
+#include "world/objects/npc.h"
+#include "world/world.h"
+#include "game/serialize.h"
+
+TouchDamage::TouchDamage(Vob* parent, World &world, const zenkit::VTouchDamage& dmg, Flags flags)
+  :AbstractTrigger(parent,world,dmg,flags) {
+  barrier        = dmg.barrier;
+  blunt          = dmg.blunt;
+  edge           = dmg.edge;
+  fire           = dmg.fire;
+  fly            = dmg.fly;
+  magic          = dmg.magic;
+  point          = dmg.point;
+  fall           = dmg.fall;
+  damage         = dmg.damage;
+  repeatDelaySec = dmg.repeat_delay_sec;
+  onMover        = isMoverChild();
+  }
+
+void TouchDamage::onTrigger(const TriggerEvent&/*evt*/) {
+  }
+
+void TouchDamage::onIntersect(Npc& n) {
+  AbstractTrigger::onIntersect(n);
+  enableTicks();
+  }
+
+void TouchDamage::moveEvent() {
+  AbstractTrigger::moveEvent();
+  movedAt = world.tickCount();
+  }
+
+void TouchDamage::tick(uint64_t dt) {
+  AbstractTrigger::tick(dt);
+
+  // A zone carried by a mover (a falling rock) hurts only while it travels, not after it has landed
+  if(onMover && (movedAt==0 || world.tickCount()>movedAt+200))
+    return;
+
+  if(world.tickCount()<=repeatTimeout)
+    return;
+
+  for(auto npc:intersections()) {
+    bool mask[zenkit::DamageType::NUM] = {};
+    mask[zenkit::DamageType::BARRIER] = barrier;
+    mask[zenkit::DamageType::BLUNT]   = blunt;
+    mask[zenkit::DamageType::EDGE]    = edge;
+    mask[zenkit::DamageType::FIRE]    = fire;
+    mask[zenkit::DamageType::FLY]     = fly;
+    mask[zenkit::DamageType::MAGIC]   = magic;
+    mask[zenkit::DamageType::POINT]   = point;
+    mask[zenkit::DamageType::FALL]    = fall;
+
+    if(npc->isPlayer()) {
+      auto p = position();
+      Tempest::Log::i("TouchDamage hits the player: name=\"", name(), "\" onMover=", int(onMover),
+                      " damage=", damage, " pos=", p.x, " ", p.y, " ", p.z);
+      }
+
+    auto& hnpc = npc->handle();
+    for(size_t i=0; i<zenkit::DamageType::NUM; ++i) {
+      if(!mask[i])
+        continue;
+      takeDamage(*npc,int32_t(damage),hnpc.protection[i]);
+      }
+    }
+
+  repeatTimeout = world.tickCount() + uint64_t(repeatDelaySec*1000);
+
+  if(intersections().empty())
+    disableTicks();
+  }
+
+void TouchDamage::takeDamage(Npc& npc, int32_t val, int32_t prot) {
+  if(prot<0) // Filter immune
+    return;
+  npc.changeAttribute(ATR_HITPOINTS,-std::max(val-prot,0),false);
+  }

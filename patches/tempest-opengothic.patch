@@ -1,0 +1,1109 @@
+diff --git a/Engine/cmake/android/build.gradle.in b/Engine/cmake/android/build.gradle.in
+index 2a75ab62..20183fd3 100644
+--- a/Engine/cmake/android/build.gradle.in
++++ b/Engine/cmake/android/build.gradle.in
+@@ -97,6 +97,15 @@ android {
+     androidResources {
+         noCompress.addAll(@NO_COMPRESS@)
+     }
++    packaging {
++        resources {
++            // The jars of the dependencies of an application (BouncyCastle, OkHttp, Kotlin, ...) carry the same metadata files:
++            // none of them is read at run time.
++            pickFirsts.addAll(['META-INF/versions/9/OSGI-INF/MANIFEST.MF'])
++            excludes.addAll(['META-INF/AL2.0', 'META-INF/LGPL2.1', 'META-INF/LICENSE*', 'META-INF/NOTICE*', 'META-INF/DEPENDENCIES',
++                             'META-INF/INDEX.LIST', 'META-INF/*.kotlin_module'])
++        }
++    }
+     lint {
+         disable 'ChromeOsAbiSupport'
+     }
+diff --git a/Engine/gapi/rectallocator.h b/Engine/gapi/rectallocator.h
+index 7b3c95f1..320eca25 100644
+--- a/Engine/gapi/rectallocator.h
++++ b/Engine/gapi/rectallocator.h
+@@ -169,15 +169,15 @@ class RectAllocator {
+         if(nx->refcount.fetch_sub(1,std::memory_order_acq_rel)!=1)
+           return;
+ 
++        // the root of a page has no owner: when the whole page is released there is nothing to detach it from
+         Node* ow=nx->owner;
+-        while(true) {
++        while(ow!=nullptr) {
+           ow->remove(nx);
+           nx=ow;
+-          if(nx==nullptr || nx->hasLeafs())
++          if(nx->hasLeafs())
+             return;
+           ow = nx->owner;
+           }
+-        delete this;
+         }
+ 
+       Point pos() const { return Point(x,y); }
+diff --git a/Engine/gapi/shader.cpp b/Engine/gapi/shader.cpp
+index a8a935b6..9a0b5dce 100644
+--- a/Engine/gapi/shader.cpp
++++ b/Engine/gapi/shader.cpp
+@@ -3,6 +3,9 @@
+ #include <Tempest/Except>
+ #include <libspirv/libspirv.h>
+ 
++#include <cstring>
++#include <string_view>
++
+ using namespace Tempest;
+ using namespace Tempest::Detail;
+ 
+@@ -43,6 +46,21 @@ void Shader::fetchBindings(const uint32_t* source, const size_t size){
+   for(auto& i:code) {
+     if(i.op()!=spv::OpSource)
+       continue;
++    if(i.length()>4) {
++      // glslang puts `// OpModuleProcessed define-macro NAME[=VALUE]` lines first in the text of the source
++      const char*  text  = reinterpret_cast<const char*>(&i[4]);
++      const size_t limit = (i.length()-4)*4;
++      const std::string_view all(text, strnlen(text, limit));
++      const std::string_view tag = "define-macro ";
++      for(size_t at=all.find(tag); at!=std::string_view::npos && at<4096; at=all.find(tag, at)) {
++        at += tag.size();
++        const size_t end = all.find('\n', at);
++        if(!dbg.defines.empty())
++          dbg.defines += ' ';
++        dbg.defines.append(all.substr(at, end==std::string_view::npos ? std::string_view::npos : end-at));
++        }
++      }
++
+     uint32_t src = i.length()>3 ? i[3] : 0;
+     if(src==0)
+       continue;
+diff --git a/Engine/gapi/shader.h b/Engine/gapi/shader.h
+index 958592da..cfa413d5 100644
+--- a/Engine/gapi/shader.h
++++ b/Engine/gapi/shader.h
+@@ -18,6 +18,8 @@ class Shader : public AbstractGraphicsApi::Shader {
+ 
+   public:
+     const char* dbgShortName() const;
++    /// the macros that the shader is built with (from the debug info), for example `MESH_TYPE=1 DEPTH_ONLY ATEST`
++    const char* dbgDefines() const { return dbg.defines.c_str(); }
+ 
+     struct Vert {
+       std::vector<Decl::ComponentType> decl;
+@@ -30,6 +32,7 @@ class Shader : public AbstractGraphicsApi::Shader {
+       };
+     struct Dbg {
+       std::string source;
++      std::string defines;
+       };
+ 
+     ShaderReflection::Stage stage = ShaderReflection::Stage::Compute;
+diff --git a/Engine/gapi/vulkan/vcommandbuffer.cpp b/Engine/gapi/vulkan/vcommandbuffer.cpp
+index 140a653e..07fe9f1b 100644
+--- a/Engine/gapi/vulkan/vcommandbuffer.cpp
++++ b/Engine/gapi/vulkan/vcommandbuffer.cpp
+@@ -3,6 +3,14 @@
+ #include "vcommandbuffer.h"
+ 
+ #include <Tempest/Attachment>
++#include <Tempest/Log>
++
++#include <algorithm>
++#include <atomic>
++#include <cstdio>
++#include <mutex>
++#include <string>
++#include <vector>
+ 
+ #include "vdevice.h"
+ #include "vcommandpool.h"
+@@ -17,6 +25,73 @@
+ using namespace Tempest;
+ using namespace Tempest::Detail;
+ 
++namespace {
++// development: the time of the GPU between the debug markers, summed over the frames until it is read (gpuTimingReport)
++std::atomic_bool                                    gTsOn{false};
++std::mutex                                          gTsSync;
++std::vector<std::pair<std::string,double>>          gTsAcc;   // the name of a pass and its ms, in the order of the frame
++uint32_t                                            gTsFrames = 0;
++constexpr uint32_t                                  gTsMax    = 256;
++}
++
++namespace Tempest {
++void gpuTimingEnable(bool on) { gTsOn.store(on); }
++
++/// the average ms of the GPU of every marked pass since the last call, one "name ms" a line, and the frames
++std::string gpuTimingReport() {
++  std::lock_guard<std::mutex> guard(gTsSync);
++  std::string ret;
++  char buf[160] = {};
++  double total = 0;
++  for(auto& i:gTsAcc) {
++    const double ms = gTsFrames>0 ? i.second/gTsFrames : 0.0;
++    total += ms;
++    std::snprintf(buf,sizeof(buf),"%7.3f %s\n",ms,i.first.c_str());
++    ret += buf;
++    }
++  std::snprintf(buf,sizeof(buf),"%7.3f TOTAL (%u frames)\n",total,unsigned(gTsFrames));
++  ret += buf;
++  gTsAcc.clear();
++  gTsFrames = 0;
++  return ret;
++  }
++}
++
++void VCommandBuffer::tsWrite(std::string_view name) {
++  if(tsPool==VK_NULL_HANDLE || tsCount>=gTsMax)
++    return;
++  vkCmdWriteTimestamp(impl, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, tsPool, tsCount);
++  tsNames.emplace_back(name.empty() ? std::string("(none)") : std::string(name));
++  ++tsCount;
++  }
++
++void VCommandBuffer::tsCollect() {
++  if(tsPool==VK_NULL_HANDLE || tsCount<2) {
++    tsCount = 0;
++    tsNames.clear();
++    return;
++    }
++  uint64_t data[gTsMax] = {};
++  const VkResult r = vkGetQueryPoolResults(device.device.impl, tsPool, 0, tsCount, sizeof(uint64_t)*tsCount, data, sizeof(uint64_t),
++                                           VK_QUERY_RESULT_64_BIT);
++  if(r==VK_SUCCESS) {
++    VkPhysicalDeviceProperties prop = {};
++    vkGetPhysicalDeviceProperties(device.physicalDevice, &prop);
++    const double period = double(prop.limits.timestampPeriod)*1e-6;   // ms a tick
++    std::lock_guard<std::mutex> guard(gTsSync);
++    for(uint32_t i=0; i+1<tsCount; ++i) {
++      const double ms = double(data[i+1]-data[i])*period;
++      auto it = std::find_if(gTsAcc.begin(),gTsAcc.end(),[&](const std::pair<std::string,double>& p){ return p.first==tsNames[i]; });
++      if(it==gTsAcc.end())
++        gTsAcc.emplace_back(tsNames[i],ms); else
++        it->second += ms;
++      }
++    ++gTsFrames;
++    }
++  tsCount = 0;
++  tsNames.clear();
++  }
++
+ static VkAttachmentLoadOp mkLoadOp(const AccessOp op) {
+   switch (op) {
+     case AccessOp::Discard:
+@@ -164,10 +239,15 @@ VCommandBuffer::VCommandBuffer(VDevice& device, VkCommandPoolCreateFlags flags)
+   }
+ 
+ VCommandBuffer::~VCommandBuffer() {
++  if(tsPool!=VK_NULL_HANDLE)
++    vkDestroyQueryPool(device.device.impl,tsPool,nullptr);
+   if(impl!=nullptr) {
+     vkFreeCommandBuffers(device.device.impl,pool.impl,1,&impl);
+     }
+ 
++  if(!spare.empty())
++    vkFreeCommandBuffers(device.device.impl,pool.impl,uint32_t(spare.size()),spare.data());
++
+   if(chunks.size()==0)
+     return;
+ 
+@@ -182,17 +262,19 @@ VCommandBuffer::~VCommandBuffer() {
+   }
+ 
+ void VCommandBuffer::reset() {
++  tsCollect();   // the frame of this buffer is done on the GPU
+   vkAssert(vkResetCommandPool(device.device.impl,pool.impl,0));
+ 
+-  SmallArray<VkCommandBuffer,MaxCmdChunks> flat(chunks.size());
++  // The command buffers are not freed: after the reset of the pool they are empty, and the next frame records into them again.
++  // Freeing and allocating every chunk in every frame (~30 chunks a frame, one per pass) leaks the address space of the GPU on some Mali drivers:
++  // 16 MB of the mappings of /dev/mali0 for every allocation, and the process ends with std::bad_alloc after ~15 s of the game.
+   auto node = chunks.begin();
+   if(chunks.size()>0) {
++    spare.reserve(spare.size()+chunks.size());
+     impl = node->val[0].impl;
+-    vkResetCommandBuffer(impl,VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
+     }
+   for(size_t i=1; i<chunks.size(); ++i) {
+-    auto cmd = node->val[i%chunks.chunkSize].impl;
+-    vkFreeCommandBuffers(device.device.impl,pool.impl,1,&cmd);
++    spare.push_back(node->val[i%chunks.chunkSize].impl);
+     if((i+1)%chunks.chunkSize==0)
+       node = node->next;
+     }
+@@ -225,6 +307,26 @@ void VCommandBuffer::begin(SyncHint hint) {
+     beginInfo.pInheritanceInfo = nullptr;
+     vkAssert(vkBeginCommandBuffer(impl,&beginInfo));
+     }
++
++  tsCount = 0;
++  tsNames.clear();
++  if(gTsOn.load()) {
++    if(tsPool==VK_NULL_HANDLE) {
++      VkQueryPoolCreateInfo info = {};
++      info.sType      = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
++      info.queryType  = VK_QUERY_TYPE_TIMESTAMP;
++      info.queryCount = gTsMax;
++      if(vkCreateQueryPool(device.device.impl,&info,nullptr,&tsPool)!=VK_SUCCESS)
++        tsPool = VK_NULL_HANDLE;
++      }
++    if(tsPool!=VK_NULL_HANDLE) {
++      vkCmdResetQueryPool(impl, tsPool, 0, gTsMax);
++      tsWrite("(begin)");
++      }
++    } else if(tsPool!=VK_NULL_HANDLE) {
++    vkDestroyQueryPool(device.device.impl,tsPool,nullptr);
++    tsPool = VK_NULL_HANDLE;
++    }
+   }
+ 
+ void VCommandBuffer::begin() {
+@@ -236,6 +338,8 @@ void VCommandBuffer::end() {
+     device.vkCmdDebugMarkerEnd(impl);
+     isDbgRegion = false;
+     }
++  if(tsPool!=VK_NULL_HANDLE && state!=RenderPass)
++    tsWrite("(end)");
+   swapchainSync.reserve(swapchainSync.size());
+   resState.finalize(*this);
+   state = NoRecording;
+@@ -729,6 +833,8 @@ void VCommandBuffer::setScissor(const Rect& r) {
+   }
+ 
+ void VCommandBuffer::setDebugMarker(std::string_view tag) {
++  if(tsPool!=VK_NULL_HANDLE)
++    tsWrite(tag);
+   if(isDbgRegion) {
+     device.vkCmdDebugMarkerEnd(impl);
+     isDbgRegion = false;
+@@ -1096,13 +1202,7 @@ void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const Abstr
+   auto cmd = impl;
+   if(state==RenderPass) {
+     if(chunks.size()==0) {
+-      VkCommandBuffer cmdBuf = nullptr;
+-      VkCommandBufferAllocateInfo allocInfo = {};
+-      allocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+-      allocInfo.commandPool        = pool.impl;
+-      allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+-      allocInfo.commandBufferCount = 1;
+-      vkAssert(vkAllocateCommandBuffers(device.device.impl,&allocInfo,&cmdBuf));
++      VkCommandBuffer cmdBuf = takeCmdBuffer();
+ 
+       VkCommandBufferBeginInfo beginInfo = {};
+       beginInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+@@ -1159,6 +1259,30 @@ void VCommandBuffer::vkCmdEndRenderingKHR(VkCommandBuffer impl) {
+     }
+   }
+ 
++VkCommandBuffer VCommandBuffer::takeCmdBuffer() {
++  if(!spare.empty()) {
++    VkCommandBuffer ret = spare.back();
++    spare.pop_back();
++    return ret;
++    }
++
++  VkCommandBufferAllocateInfo allocInfo = {};
++  allocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
++  allocInfo.commandPool        = pool.impl;
++  allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++  allocInfo.commandBufferCount = 1;
++
++  VkCommandBuffer ret = nullptr;
++  vkAssert(vkAllocateCommandBuffers(device.device.impl,&allocInfo,&ret));
++
++  // for the log of the player: the number stops growing when the command buffers are used again
++  static std::atomic<uint32_t> total{0};
++  const uint32_t n = ++total;
++  if(n==1 || n%256==0)
++    Log::d("[vk] command buffers allocated: ",n);
++  return ret;
++  }
++
+ void VCommandBuffer::pushChunk() {
+   if(impl!=nullptr) {
+     Chunk ch;
+@@ -1171,12 +1295,7 @@ void VCommandBuffer::pushChunk() {
+ void VCommandBuffer::newChunk() {
+   pushChunk();
+ 
+-  VkCommandBufferAllocateInfo allocInfo = {};
+-  allocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+-  allocInfo.commandPool        = pool.impl;
+-  allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+-  allocInfo.commandBufferCount = 1;
+-  vkAssert(vkAllocateCommandBuffers(device.device.impl,&allocInfo,&impl));
++  impl = takeCmdBuffer();
+ 
+   VkCommandBufferBeginInfo beginInfo = {};
+   beginInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+diff --git a/Engine/gapi/vulkan/vcommandbuffer.h b/Engine/gapi/vulkan/vcommandbuffer.h
+index d9072740..4812bdbe 100644
+--- a/Engine/gapi/vulkan/vcommandbuffer.h
++++ b/Engine/gapi/vulkan/vcommandbuffer.h
+@@ -114,6 +114,7 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
+ 
+     void pushChunk();
+     void newChunk();
++    VkCommandBuffer takeCmdBuffer();
+ 
+     void bindVbo(const VBuffer& vbo, size_t stride);
+     void implSetUniforms(const PipelineStage st);
+@@ -140,6 +141,8 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
+     VDevice&                                device;
+     VCommandPool                            pool;
+     VkCommandBuffer                         impl=nullptr;
++    // The command buffers of the chunks of the previous frames. They are allocated once and recorded again after the reset of the pool.
++    std::vector<VkCommandBuffer>            spare;
+ 
+     ResourceState                           resState;
+     std::shared_ptr<VFramebufferMap::RenderPass> passRp;
+@@ -157,6 +160,13 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
+     VkPipelineLayout                        pipelineLayout  = VK_NULL_HANDLE;
+ 
+     bool                                    isDbgRegion = false;
++
++    // development: the time of the GPU between the debug markers (Tempest::gpuTimingEnable)
++    VkQueryPool                             tsPool  = VK_NULL_HANDLE;
++    uint32_t                                tsCount = 0;
++    std::vector<std::string>                tsNames;
++    void                                    tsWrite(std::string_view name);
++    void                                    tsCollect();
+   };
+ 
+ }}
+diff --git a/Engine/gapi/vulkan/vdescriptorarray.cpp b/Engine/gapi/vulkan/vdescriptorarray.cpp
+index 0919283f..cf0f816f 100644
+--- a/Engine/gapi/vulkan/vdescriptorarray.cpp
++++ b/Engine/gapi/vulkan/vdescriptorarray.cpp
+@@ -80,6 +80,15 @@ void VDescriptorArray::populate(VDevice &dev, AbstractGraphicsApi::Texture **t,
+   SmallArray<VkDescriptorImageInfo,16> imageInfo(cnt);
+   for(size_t i=0; i<cnt; ++i) {
+     VTexture* tex = reinterpret_cast<VTexture*>(t[i]);
++    if(tex==nullptr && !dev.props.nullDescriptor) {
++      // NOTE: the arrays are rounded up and the rest of them is empty. VK_NULL_HANDLE in the descriptor is allowed with the feature
++      // nullDescriptor only: a driver without it (Mali) crashes in vkUpdateDescriptorSets. The shaders never read the empty slots.
++      auto& dummy = dev.dummyTexture();
++      imageInfo[i].imageLayout = dummy.defaultLayout();
++      imageInfo[i].imageView   = dummy.view(ComponentMapping(), 0, false, false);
++      imageInfo[i].sampler     = smp!=nullptr ? dev.samplers.get(*smp) : VK_NULL_HANDLE;
++      continue;
++      }
+     imageInfo[i].imageLayout = tex!=nullptr ? tex->defaultLayout() : VK_IMAGE_LAYOUT_UNDEFINED;
+     imageInfo[i].imageView   = tex!=nullptr ? tex->view(ComponentMapping(), mipLevel, is3DImage, false) : VK_NULL_HANDLE;
+     imageInfo[i].sampler     = smp!=nullptr ? dev.samplers.get(*smp) : VK_NULL_HANDLE;
+@@ -110,7 +119,7 @@ void VDescriptorArray::populate(VDevice &dev, AbstractGraphicsApi::Buffer **b, s
+     bufInfo[i].buffer = buf!=nullptr ? buf->impl : VK_NULL_HANDLE;
+     bufInfo[i].offset = 0;
+     bufInfo[i].range  = VK_WHOLE_SIZE;
+-    if(!dev.props.hasRobustness2 && buf==nullptr) {
++    if(!dev.props.nullDescriptor && buf==nullptr) {
+       bufInfo[i].buffer = dev.dummySsbo().impl;
+       bufInfo[i].offset = 0;
+       bufInfo[i].range  = 0;
+diff --git a/Engine/gapi/vulkan/vdevice.cpp b/Engine/gapi/vulkan/vdevice.cpp
+index 3a32b81a..e1adb165 100644
+--- a/Engine/gapi/vulkan/vdevice.cpp
++++ b/Engine/gapi/vulkan/vdevice.cpp
+@@ -6,6 +6,7 @@
+ #include "vdescriptorallocator.h"
+ #include "vfence.h"
+ #include "vswapchain.h"
++#include "vtexture.h"
+ 
+ #include <Tempest/Application>
+ #include <Tempest/Log>
+@@ -100,6 +101,8 @@ VDevice::VDevice(VkInstance instance, const bool hasDeviceFeatures2, VkPhysicalD
+ 
+ VDevice::~VDevice() {
+   vkDeviceWaitIdle(device.impl);
++  delete dummyTexVal;   // before the allocator
++  dummyTexVal = nullptr;
+   data.reset();
+ 
+   for(auto& i:timeline.timepoint) {
+@@ -311,6 +314,8 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
+ 
+     robustness2Features.robustBufferAccess2 = VK_FALSE;
+     robustness2Features.robustImageAccess2 = VK_FALSE;
++    // the extension is there for a driver that has it, null descriptors are the feature of it and not every driver has it (Mali)
++    props.nullDescriptor = props.hasRobustness2 && robustness2Features.nullDescriptor==VK_TRUE;
+ 
+     meshFeatures.multiviewMeshShader                    = VK_FALSE; // requires VkPhysicalDeviceMultiviewFeaturesKHR::multiview
+     meshFeatures.primitiveFragmentShadingRateMeshShader = VK_FALSE; // requires vrs
+@@ -905,6 +910,15 @@ VDevice::MemIndex VDevice::memoryTypeIndex(uint32_t typeBits, VkMemoryPropertyFl
+   return ret;
+   }
+ 
++VTexture& VDevice::dummyTexture() {
++  // NOTE: null desriptor is part of VK_EXT_robustness2, without it the empty slots need a real image
++  std::lock_guard<std::mutex> guard(syncDummyTex);
++  if(dummyTexVal==nullptr) {
++    dummyTexVal = new VTexture(allocator.alloc(1, 1, 0, 1, TextureFormat::RGBA8, false));
++    }
++  return *dummyTexVal;
++  }
++
+ VBuffer& VDevice::dummySsbo() {
+   // NOTE: null desriptor is part of VK_EXT_robustness2
+   std::lock_guard<std::mutex> guard(syncSsbo);
+diff --git a/Engine/gapi/vulkan/vdevice.h b/Engine/gapi/vulkan/vdevice.h
+index 73272e50..39655b2c 100644
+--- a/Engine/gapi/vulkan/vdevice.h
++++ b/Engine/gapi/vulkan/vdevice.h
+@@ -359,6 +359,7 @@ class VDevice : public AbstractGraphicsApi::Device {
+       bool     hasSpirv_1_4       = false;
+       bool     hasDebugMarker     = false;
+       bool     hasRobustness2     = false;
++      bool     nullDescriptor     = false;   // the feature of VK_EXT_robustness2: a descriptor may be VK_NULL_HANDLE. The extension alone does not say it.
+       bool     hasStoreOpNone     = false;
+       bool     hasMaintenance1    = false;
+       bool     hasMaintenance5    = false;
+@@ -404,6 +405,8 @@ class VDevice : public AbstractGraphicsApi::Device {
+     DataMgr&                dataMgr() const { return *data; }
+ 
+     VBuffer&                dummySsbo();
++    /// a 1x1 image for the empty slots of the arrays of textures, when the driver does not take null descriptors
++    VTexture&               dummyTexture();
+ 
+     uint32_t                roundUpDescriptorCount(ShaderReflection::Class cls, size_t cnt);
+     VkDescriptorSetLayout   bindlessArrayLayout(ShaderReflection::Class cls, size_t cnt);
+@@ -426,6 +429,10 @@ class VDevice : public AbstractGraphicsApi::Device {
+     std::mutex              allocSync;
+     VAllocator              allocator;
+ 
++    /// Pipelines are compiled by the driver, on a thread of the engine while the others go on creating objects: one at a time,
++    /// as the drivers of some GPUs (Mali) are not safe for the parallel compilation, hardened allocators report it
++    std::mutex              pipelineSync;
++
+     VFramebufferMap         fboMap;
+ 
+     VSetLayoutCache         setLayouts;
+@@ -475,6 +482,8 @@ class VDevice : public AbstractGraphicsApi::Device {
+ 
+     std::mutex              syncSsbo;
+     VBuffer                 dummySsboVal;
++    std::mutex              syncDummyTex;
++    VTexture*               dummyTexVal = nullptr;   // VTexture is declared only: deleted in the destructor of the device
+ 
+     void                    createLogicalDevice(VkPhysicalDevice pdev);
+ 
+diff --git a/Engine/gapi/vulkan/vpipeline.cpp b/Engine/gapi/vulkan/vpipeline.cpp
+index a9532d8b..839e4ab9 100644
+--- a/Engine/gapi/vulkan/vpipeline.cpp
++++ b/Engine/gapi/vulkan/vpipeline.cpp
+@@ -6,6 +6,7 @@
+ #include "vshader.h"
+ 
+ #include <Tempest/RenderState>
++#include <Tempest/Log>
+ 
+ using namespace Tempest;
+ using namespace Tempest::Detail;
+@@ -322,7 +323,32 @@ VkPipeline VPipeline::initGraphicsPipeline(VDevice& device,
+     }
+ 
+   VkPipeline graphicsPipeline = VK_NULL_HANDLE;
+-  const auto err = vkCreateGraphicsPipelines(device.device.impl,VK_NULL_HANDLE,1,&pipelineInfo,nullptr,&graphicsPipeline);
++  VkResult   err = VK_SUCCESS;
++#if defined(__ANDROID__)
++  // the shader compiler of a mobile driver can take the whole process down (SIGSEGV in the driver, nothing to catch):
++  // the last line of the log tells which shaders it was, with the macros they are built with. The application reads these two lines
++  // for its safe GPU mode: `vkCreateGraphicsPipelines: <shaders>` before the driver gets them and `vkCreateGraphicsPipelines: done` after.
++  // Debug lines are flushed by the application.
++  {
++    std::string names;
++    for(size_t i=0; i<5; ++i) {
++      if(shaders[i].handler==nullptr)
++        continue;
++      names += shaders[i].handler->dbgShortName();
++      names += " [";
++      names += shaders[i].handler->dbgDefines();
++      names += "] ";
++      }
++    Log::d("vkCreateGraphicsPipelines: ", names);
++  }
++#endif
++  {
++    std::lock_guard<std::mutex> guard(device.pipelineSync);
++    err = vkCreateGraphicsPipelines(device.device.impl,VK_NULL_HANDLE,1,&pipelineInfo,nullptr,&graphicsPipeline);
++  }
++#if defined(__ANDROID__)
++  Log::d("vkCreateGraphicsPipelines: done");
++#endif
+   if(err!=VK_SUCCESS)
+     throw std::system_error(Tempest::GraphicsErrc::InvalidShaderModule);
+   return graphicsPipeline;
+@@ -401,38 +427,40 @@ VCompPipeline::VCompPipeline(VDevice& device, const VShader& comp)
+   shader         = Detail::DSharedPtr<const VShader*>{&comp};
+ 
+   VkDevice dev = device.device.impl;
+-  try {
+-    VkComputePipelineCreateInfo info = {};
+-    info.sType        = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+-    info.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+-    info.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
+-    info.stage.module = comp.impl;
+-    info.stage.pName  = "main";
+-    info.layout       = pipelineLayout;
+-    if(layout.isUpdateAfterBind() && !device.props.hasDescriptorHeap) {
+-      info.flags = VK_PIPELINE_CREATE_ALLOW_DERIVATIVES_BIT;
+-      }
+-    if(device.props.hasDescriptorHeap) {
+-      mappingInfo.pNext = info.stage.pNext;
+-      info.stage.pNext  = &mappingInfo;
+ 
+-      createFlags2.pNext = info.pNext;
+-      info.pNext         = &createFlags2;
+-      }
+-    const auto err = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &impl);
+-    if(err!=VK_SUCCESS)
+-      throw std::system_error(Tempest::GraphicsErrc::InvalidShaderModule);
++  // NOTE: pipelineLayout is owned by the cache of the device (VPsoLayoutCache), other pipelines use it as well:
++  // it must not be destroyed here, even if the driver has refused the pipeline
++  VkComputePipelineCreateInfo info = {};
++  info.sType        = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
++  info.stage.sType  = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
++  info.stage.stage  = VK_SHADER_STAGE_COMPUTE_BIT;
++  info.stage.module = comp.impl;
++  info.stage.pName  = "main";
++  info.layout       = pipelineLayout;
++  // NOTE: no pipeline derivatives (ALLOW_DERIVATIVES): they bring nothing on a modern driver, and Mali drivers are not good at them
++  if(device.props.hasDescriptorHeap) {
++    mappingInfo.pNext = info.stage.pNext;
++    info.stage.pNext  = &mappingInfo;
+ 
+-    VkDebugMarkerObjectNameInfoEXT nameInfo = {VK_STRUCTURE_TYPE_DEBUG_MARKER_OBJECT_NAME_INFO_EXT};
+-    nameInfo.objectType   = VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_EXT;
+-    nameInfo.object       = impl;
+-    nameInfo.pObjectName  = comp.dbgShortName();
+-    device.vkDebugMarkerSetObjectName(device.device.impl, &nameInfo);
++    createFlags2.pNext = info.pNext;
++    info.pNext         = &createFlags2;
+     }
+-  catch(...) {
+-    vkDestroyPipelineLayout(dev,pipelineLayout,nullptr);
+-    throw;
++
++  VkResult err = VK_SUCCESS;
++  {
++    std::lock_guard<std::mutex> guard(device.pipelineSync);
++    err = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &impl);
++  }
++  if(err!=VK_SUCCESS) {
++    impl = VK_NULL_HANDLE;
++    throw std::system_error(Tempest::GraphicsErrc::InvalidShaderModule);
+     }
++
++  VkDebugMarkerObjectNameInfoEXT nameInfo = {VK_STRUCTURE_TYPE_DEBUG_MARKER_OBJECT_NAME_INFO_EXT};
++  nameInfo.objectType   = VK_DEBUG_REPORT_OBJECT_TYPE_PIPELINE_EXT;
++  nameInfo.object       = impl;
++  nameInfo.pObjectName  = comp.dbgShortName();
++  device.vkDebugMarkerSetObjectName(device.device.impl, &nameInfo);
+   }
+ 
+ VCompPipeline::~VCompPipeline() {
+@@ -474,12 +502,16 @@ VkPipeline VCompPipeline::instance(VkPipelineLayout pLay) {
+     info.stage.module       = shader.handler->impl;
+     info.stage.pName        = "main";
+     info.layout             = pLay;
+-    info.flags              = VK_PIPELINE_CREATE_DERIVATIVE_BIT;
+-    info.basePipelineHandle = impl;
+-    info.basePipelineIndex  = -1;
+-    const auto err = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &val);
+-    if(err!=VK_SUCCESS)
++    // an independent pipeline, not a derivative of impl (see the constructor)
++    VkResult err = VK_SUCCESS;
++    {
++      std::lock_guard<std::mutex> compileGuard(device.pipelineSync);
++      err = vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &info, nullptr, &val);
++    }
++    if(err!=VK_SUCCESS) {
++      val = VK_NULL_HANDLE;
+       throw std::system_error(Tempest::GraphicsErrc::InvalidShaderModule);
++      }
+ 
+     inst.emplace_back(pLay,val);
+     }
+diff --git a/Engine/gapi/vulkan/vpoolcache.cpp b/Engine/gapi/vulkan/vpoolcache.cpp
+index b4e6cb9e..3f2ae401 100644
+--- a/Engine/gapi/vulkan/vpoolcache.cpp
++++ b/Engine/gapi/vulkan/vpoolcache.cpp
+@@ -4,6 +4,9 @@
+ #include "vdevice.h"
+ #include "vdescriptorarray.h"
+ 
++#include <Tempest/Log>
++
++#include <atomic>
+ #include <bit>
+ 
+ using namespace Tempest;
+@@ -148,6 +151,12 @@ VkDescriptorPool VPoolCache::allocPool() {
+ 
+   VkDescriptorPool ret = VK_NULL_HANDLE;
+   vkAssert(vkCreateDescriptorPool(dev.device.impl, &poolInfo, nullptr, &ret));
++
++  // for the log of the player: the pools of the push descriptors are made again when more than MaxCache of them are used in a frame
++  static std::atomic<uint32_t> total{0};
++  const uint32_t n = ++total;
++  if(n==1 || n%256==0)
++    Log::d("[vk] descriptor pools created for the push descriptors: ",n);
+   return ret;
+   }
+ 
+@@ -263,6 +272,9 @@ VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc
+     }
+ 
+   ret.set  = desc.set;
++  // for the log of the player: a set is kept until one of its resources is destroyed
++  if(descriptors.size()%256==0)
++    Log::d("[vk] bindless descriptor sets kept: ",descriptors.size());
+   return ret;
+   }
+ 
+diff --git a/Engine/gapi/vulkan/vpushdescriptor.cpp b/Engine/gapi/vulkan/vpushdescriptor.cpp
+index f002ef23..dd6ad058 100644
+--- a/Engine/gapi/vulkan/vpushdescriptor.cpp
++++ b/Engine/gapi/vulkan/vpushdescriptor.cpp
+@@ -211,7 +211,7 @@ void VPushDescriptor::write(VDevice& dev, VkWriteDescriptorSet& wx, WriteInfo& i
+       //TODO: head only ssbo
+       info.range  = VK_WHOLE_SIZE; //(buf!=nullptr && slot.varByteSize==0) ? slot.byteSize : VK_WHOLE_SIZE;
+ 
+-      if(!dev.props.hasRobustness2 && buf==nullptr) {
++      if(!dev.props.nullDescriptor && buf==nullptr) {
+         //NOTE1: use of null-handle is not allowed, unless VK_EXT_robustness2
+         //NOTE2: sizeof 1 is rouned up in shader; and sizeof 0 is illegal but harmless(hopefully)
+         info.buffer = dev.dummySsbo().impl;
+diff --git a/Engine/gapi/vulkan/vswapchain.cpp b/Engine/gapi/vulkan/vswapchain.cpp
+index 1edfe1aa..3ea78934 100644
+--- a/Engine/gapi/vulkan/vswapchain.cpp
++++ b/Engine/gapi/vulkan/vswapchain.cpp
+@@ -7,6 +7,9 @@
+ #include <Tempest/Platform>
+ 
+ #include "vdevice.h"
++#if defined(__ANDROID__)
++#include "system/api/androidapi.h"
++#endif
+ 
+ #if defined(__UNIX__)
+ #include "system/api/x11api.h"
+@@ -264,7 +267,11 @@ VkResult VSwapchain::createSurface(VkInstance instance, void* hwnd, VkSurfaceKHR
+ #elif defined(__ANDROID__)
+   VkAndroidSurfaceCreateInfoKHR createInfo = {};
+   createInfo.sType  = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
+-  createInfo.window = reinterpret_cast<ANativeWindow*>(hwnd);
++  // the window of Tempest is a tag: the surface is made on the native window of now (it changes after the background)
++  (void)hwnd;
++  createInfo.window = reinterpret_cast<ANativeWindow*>(Tempest::AndroidApi::nativeWindow());
++  if(createInfo.window==nullptr)
++    return VK_ERROR_SURFACE_LOST_KHR;
+   return vkCreateAndroidSurfaceKHR(instance,&createInfo,nullptr,pSurface);
+ #elif defined(__UNIX__)
+   VkXlibSurfaceCreateInfoKHR createInfo = {};
+@@ -309,6 +316,14 @@ void VSwapchain::cleanupSurface() noexcept {
+ 
+ void VSwapchain::reset() {
+   cleanupSwapchain();
++#if defined(__ANDROID__)
++  // after the background Android gives another surface: the old one goes with its swapchain
++  if(surfaceGen!=Tempest::AndroidApi::nativeWindowGeneration() || surfaceLost) {
++    surfaceLost = false;
++    cleanupSurface();
++    Tempest::AndroidApi::releaseOldWindows();
++    }
++#endif
+   createSwapchain(device);
+   }
+ 
+@@ -325,6 +340,9 @@ VkSurfaceKHR VSwapchain::createSurface(VkInstance instance, void* hwnd) {
+   VkSurfaceKHR ret = VK_NULL_HANDLE;
+   if(createSurface(instance, hwnd, &ret)!=VK_SUCCESS)
+     throw std::system_error(Tempest::GraphicsErrc::NoDevice);
++#if defined(__ANDROID__)
++  surfaceGen = Tempest::AndroidApi::nativeWindowGeneration();
++#endif
+   return ret;
+   }
+ 
+@@ -515,6 +533,13 @@ bool VSwapchain::isSwapchainLost(VkResult code) const {
+ 
+ void VSwapchain::acquireNextImage() {
+   VkResult code = implAcquireNextImage();
++#if defined(__ANDROID__)
++  if(code==VK_ERROR_SURFACE_LOST_KHR) {
++    // the surface is gone (the background): the next reset makes a new one
++    surfaceLost = true;
++    throw SwapchainSuboptimal();
++    }
++#endif
+ 
+   if(isSwapchainLost(code))
+     throw SwapchainSuboptimal();
+@@ -604,6 +629,12 @@ void VSwapchain::present() {
+ 
+   auto tx = Application::tickCount();
+   VkResult code = device.presentQueue->present(presentInfo);
++#if defined(__ANDROID__)
++  if(code==VK_ERROR_SURFACE_LOST_KHR) {
++    surfaceLost = true;
++    throw SwapchainSuboptimal();
++    }
++#endif
+   if(isSwapchainLost(code))
+     throw SwapchainSuboptimal();
+   tx = Application::tickCount()-tx;
+diff --git a/Engine/gapi/vulkan/vswapchain.h b/Engine/gapi/vulkan/vswapchain.h
+index 4c36c4bb..d23acff5 100644
+--- a/Engine/gapi/vulkan/vswapchain.h
++++ b/Engine/gapi/vulkan/vswapchain.h
+@@ -113,6 +113,8 @@ class VSwapchain : public AbstractGraphicsApi::Swapchain {
+     VDevice&                 device;
+     SystemApi::Window*       hwnd      = nullptr;
+     VkSurfaceKHR             surface   = VK_NULL_HANDLE;
++    uint64_t                 surfaceGen    = 0;   // Android: the surface was made on this native window (see AndroidApi)
++    bool                     surfaceLost   = false; // Android: VK_ERROR_SURFACE_LOST_KHR, the surface is made anew at reset
+     VkSwapchainKHR           swapChain = VK_NULL_HANDLE;
+ 
+     uint32_t                 imgIndex = 0;
+diff --git a/Engine/sound/sounddevice.cpp b/Engine/sound/sounddevice.cpp
+index c67acbe6..c399a3e1 100644
+--- a/Engine/sound/sounddevice.cpp
++++ b/Engine/sound/sounddevice.cpp
+@@ -223,6 +223,14 @@ void SoundDevice::suspend() {
+   alcSuspendContext(data->context);
+   }
+ 
++void SoundDevice::pauseOutput() {
++  alcDevicePauseSOFT(data->dev->dev);
++  }
++
++void SoundDevice::resumeOutput() {
++  alcDeviceResumeSOFT(data->dev->dev);
++  }
++
+ void SoundDevice::setListenerPosition(const Vec3& p) {
+   float xyz[] = {p.x,p.y,p.z};
+   alListenerfvDirect(data->context, AL_POSITION, xyz);
+diff --git a/Engine/sound/sounddevice.h b/Engine/sound/sounddevice.h
+index 3bf1ca8e..f7b2ed17 100644
+--- a/Engine/sound/sounddevice.h
++++ b/Engine/sound/sounddevice.h
+@@ -36,6 +36,11 @@ class SoundDevice final {
+     void process();
+     void suspend();
+ 
++    /// Stops the output of the physical device (every SoundDevice shares it) until resumeOutput():
++    /// the sources keep their state, nothing is heard while the application is in the background
++    void pauseOutput();
++    void resumeOutput();
++
+     void setListenerPosition(const Tempest::Vec3& p);
+     void setListenerPosition(float x,float y,float z);
+ 
+diff --git a/Engine/sound/soundeffect.cpp b/Engine/sound/soundeffect.cpp
+index 2bd16bc0..1cfb2b0d 100644
+--- a/Engine/sound/soundeffect.cpp
++++ b/Engine/sound/soundeffect.cpp
+@@ -9,9 +9,36 @@
+ #include <Tempest/SoundDevice>
+ #include <Tempest/Except>
+ #include <Tempest/Log>
++#include <cstdlib>
++#include <cstdio>
++#include <typeinfo>
+ 
+ using namespace Tempest;
+ 
++static bool traceAudio() {
++  static const bool enabled = [] {
++    if(std::getenv("OPENGOTHIC_TRACE_AUDIO")!=nullptr)
++      return true;
++    if(auto* file = std::fopen("audio-trace.enabled","rb")) {
++      std::fclose(file);
++      return true;
++      }
++    return false;
++    }();
++  return enabled;
++  }
++
++static void traceAudioEvent(const char* event, void* ctx, uint32_t source, int state=0,
++                            int bytes=0, int rate=0, const char* producer="") {
++  if(!traceAudio())
++    return;
++  if(auto* file = std::fopen("audio-sources.log","a")) {
++    std::fprintf(file,"%s ctx=%p source=%u state=%d bytes=%d rate=%d producer=%s\n",
++                 event,ctx,unsigned(source),state,bytes,rate,producer);
++    std::fclose(file);
++    }
++  }
++
+ struct SoundEffect::Impl {
+   enum {
+     NUM_BUF = 3,
+@@ -44,6 +71,10 @@ struct SoundEffect::Impl {
+ 
+     alSourceiDirect(ctx, source, AL_BUFFER, stream);
+     alSourcefDirect(ctx, source, AL_REFERENCE_DISTANCE, 0);
++    if(traceAudio())
++      Log::i("[audio] static ctx=",reinterpret_cast<uintptr_t>(ctx)," source=",source,
++             " bytes=",size," rate=",freq);
++    traceAudioEvent("static",ctx,source,0,size,freq);
+     }
+ 
+   Impl(SoundDevice &dev, std::unique_ptr<SoundProducer> &&psrc)
+@@ -67,6 +98,10 @@ struct SoundEffect::Impl {
+ 
+     alSourceiDirect(ctx, source, AL_BUFFER, stream);
+     alSourcefDirect(ctx, source, AL_REFERENCE_DISTANCE, 0);
++    if(traceAudio())
++      Log::i("[audio] stream ctx=",reinterpret_cast<uintptr_t>(ctx)," source=",source,
++             " rate=",freq," producer=",typeid(src).name());
++    traceAudioEvent("stream",ctx,source,0,0,freq,typeid(src).name());
+     }
+ 
+   ~Impl() {
+@@ -74,6 +109,9 @@ struct SoundEffect::Impl {
+       return;
+ 
+     auto* ctx = reinterpret_cast<ALCcontext*>(dev->context());
++    if(traceAudio())
++      Log::i("[audio] destroy ctx=",reinterpret_cast<uintptr_t>(ctx)," source=",source);
++    traceAudioEvent("destroy",ctx,source);
+     alSourcePausevDirect(ctx, 1, &source);
+     alDeleteSourcesDirect(ctx, 1, &source);
+     if(stream!=0) {
+@@ -139,6 +177,12 @@ void SoundEffect::play() {
+     return;
+   ALCcontext* ctx = impl->context();
+   alSourcePlayvDirect(ctx, 1, &impl->source);
++  if(traceAudio()) {
++    int state = 0;
++    alGetSourceivDirect(ctx,impl->source,AL_SOURCE_STATE,&state);
++    Log::i("[audio] play ctx=",reinterpret_cast<uintptr_t>(ctx)," source=",impl->source," state=",state);
++    traceAudioEvent("play",ctx,impl->source,state);
++    }
+   }
+ 
+ void SoundEffect::pause() {
+@@ -146,6 +190,12 @@ void SoundEffect::pause() {
+     return;
+   ALCcontext* ctx = impl->context();
+   alSourcePausevDirect(ctx, 1, &impl->source);
++  if(traceAudio()) {
++    int state = 0;
++    alGetSourceivDirect(ctx,impl->source,AL_SOURCE_STATE,&state);
++    Log::i("[audio] pause ctx=",reinterpret_cast<uintptr_t>(ctx)," source=",impl->source," state=",state);
++    traceAudioEvent("pause",ctx,impl->source,state);
++    }
+   }
+ 
+ bool SoundEffect::isEmpty() const {
+diff --git a/Engine/system/api/androidapi.cpp b/Engine/system/api/androidapi.cpp
+index 96b78295..9359fb7b 100644
+--- a/Engine/system/api/androidapi.cpp
++++ b/Engine/system/api/androidapi.cpp
+@@ -36,11 +36,22 @@ static Tempest::Point AMotionEvent_getXY(const AInputEvent* event, size_t i) {
+ 
+ static android_app*     app        = nullptr;
+ static Tempest::Window* mainWindow = nullptr;
++static std::atomic<AndroidApi::InputHandler> inputHandler = nullptr;
++static std::atomic<void*>                    inputUser    = nullptr;
+ static std::atomic_bool isExit     = false;
+ static bool             resumed    = false;
+ static bool             focused    = false;
+ static bool             active     = false;
+ static bool             hasWindow  = false;
++// The window of Tempest is this tag, the native window behind it changes (see AndroidApi::nativeWindow)
++static int                windowTag      = 0;
++static ANativeWindow*     currentWindow  = nullptr;
++static uint64_t           windowGen      = 0;
++static std::vector<ANativeWindow*> oldWindows;
++static AndroidApi::WindowLostHandler windowLostHandler = nullptr;
++// off: the background ends the game, as in Tempest (no game is left running and heating the phone when the player forgets it)
++static std::atomic_bool                keepInBackground  = false;
++static void*                         windowLostUser    = nullptr;
+ 
+ // Touches are recorded during polling and dispatched one per event-processing pass.
+ // Modal loops in event handlers poll recursively, so direct dispatch could reorder pointers of one AInputEvent.
+@@ -112,10 +123,41 @@ void AndroidApi::updateFocus() {
+     }
+   }
+ 
++void* AndroidApi::nativeWindow() {
++  return currentWindow;
++  }
++
++uint64_t AndroidApi::nativeWindowGeneration() {
++  return windowGen;
++  }
++
++void AndroidApi::releaseOldWindows() {
++  for(auto w:oldWindows)
++    ANativeWindow_release(w);
++  oldWindows.clear();
++  }
++
++void AndroidApi::setKeepInBackground(bool keep) {
++  keepInBackground.store(keep);
++  }
++
++void AndroidApi::setWindowLostHandler(WindowLostHandler handler, void* user) {
++  windowLostUser    = user;
++  windowLostHandler = handler;
++  }
++
+ void AndroidApi::updateWindow() {
+   if(app==nullptr || app->window==nullptr)
+     return;
+ 
++  if(currentWindow!=app->window) {
++    if(currentWindow!=nullptr)
++      oldWindows.push_back(currentWindow);
++    currentWindow = app->window;
++    ANativeWindow_acquire(currentWindow);
++    ++windowGen;
++    Log::i("android: the window comes back");
++    }
+   hasWindow = true;
+   if(mainWindow==nullptr)
+     return;
+@@ -157,6 +199,30 @@ void AndroidApi::onAppCmd(void*, int32_t cmd) {
+       updateFocus();
+       break;
+     case APP_CMD_TERM_WINDOW:
++      if(!keepInBackground.load()) {
++        Log::i("android: the window goes away, the game ends (the game in the background is off)");
++        hasWindow = false;
++        if(mainWindow!=nullptr) {
++          CloseEvent event;
++          AndroidApi::dispatchClose(*mainWindow,event);
++          }
++        isExit.store(true);
++        break;
++        }
++      // the application goes to the background (another application, a message, the home screen): the surface goes
++      // away, but the game stays. Nothing is drawn until APP_CMD_INIT_WINDOW gives a new surface, then the resize
++      // event makes the swapchain anew on it. Before: the game was closed here (and sometimes crashed while closing)
++      hasWindow = false;
++      if(currentWindow!=nullptr) {
++        oldWindows.push_back(currentWindow);   // still acquired: the swapchain on it is destroyed later
++        currentWindow = nullptr;
++        }
++      ++windowGen;
++      Log::i("android: the window goes away (background)");
++      // Android takes the surface once this command returns: the swapchain leaves it now
++      if(windowLostHandler!=nullptr)
++        windowLostHandler(windowLostUser);
++      break;
+     case APP_CMD_DESTROY:
+       hasWindow = false;
+       if(mainWindow!=nullptr) {
+@@ -170,8 +236,17 @@ void AndroidApi::onAppCmd(void*, int32_t cmd) {
+     }
+   }
+ 
++void AndroidApi::setInputHandler(InputHandler handler, void* user) {
++  inputUser.store(user);
++  inputHandler.store(handler);
++  }
++
+ int32_t AndroidApi::onInputEvent(const void* input) {
+   const auto event = static_cast<const AInputEvent*>(input);
++  if(auto handler = inputHandler.load()) {
++    if(handler(const_cast<AInputEvent*>(event), inputUser.load())!=0)
++      return 1;
++    }
+   if(AInputEvent_getType(event)!=AINPUT_EVENT_TYPE_MOTION ||
+      (AInputEvent_getSource(event) & AINPUT_SOURCE_TOUCHSCREEN)!=AINPUT_SOURCE_TOUCHSCREEN)
+     return 0;
+@@ -258,8 +333,13 @@ SystemApi::Window* AndroidApi::createAndroidWindow(Tempest::Window* owner) {
+   if(isExit.load() || app->destroyRequested!=0)
+     return nullptr;
+   mainWindow = owner;
+-  ANativeWindow_acquire(app->window);
+-  return reinterpret_cast<SystemApi::Window*>(app->window);
++  if(currentWindow!=app->window) {
++    if(currentWindow!=nullptr)
++      oldWindows.push_back(currentWindow);
++    currentWindow = app->window;
++    ANativeWindow_acquire(currentWindow);
++    }
++  return reinterpret_cast<SystemApi::Window*>(&windowTag);
+   }
+ 
+ SystemApi::Window* AndroidApi::implCreateWindow(Tempest::Window* owner, uint32_t, uint32_t) {
+@@ -270,8 +350,11 @@ SystemApi::Window* AndroidApi::implCreateWindow(Tempest::Window* owner, ShowMode
+   return createAndroidWindow(owner);
+   }
+ 
+-void AndroidApi::implDestroyWindow(SystemApi::Window* w) {
+-  ANativeWindow_release(reinterpret_cast<ANativeWindow*>(w));
++void AndroidApi::implDestroyWindow(SystemApi::Window*) {
++  releaseOldWindows();
++  if(currentWindow!=nullptr)
++    ANativeWindow_release(currentWindow);
++  currentWindow = nullptr;
+   mainWindow = nullptr;
+   touches.clear();
+   }
+@@ -281,9 +364,11 @@ void AndroidApi::implExit() {
+   ALooper_wake(app->looper);
+   }
+ 
+-Rect AndroidApi::implWindowClientRect(SystemApi::Window* w) {
+-  const auto window = reinterpret_cast<ANativeWindow*>(w);
+-  return Rect(0,0,ANativeWindow_getWidth(window),ANativeWindow_getHeight(window));
++Rect AndroidApi::implWindowClientRect(SystemApi::Window*) {
++  // in the background there is no surface: an empty rectangle, the swapchain is not made
++  if(currentWindow==nullptr)
++    return Rect();
++  return Rect(0,0,ANativeWindow_getWidth(currentWindow),ANativeWindow_getHeight(currentWindow));
+   }
+ 
+ float AndroidApi::implUiScale(SystemApi::Window*) {
+diff --git a/Engine/system/api/androidapi.h b/Engine/system/api/androidapi.h
+index 54d4ec55..53f6d8ec 100644
+--- a/Engine/system/api/androidapi.h
++++ b/Engine/system/api/androidapi.h
+@@ -1,8 +1,11 @@
+ #pragma once
+ 
+ #include <Tempest/SystemApi>
++#include <cstdint>
+ #include <filesystem>
+ 
++struct AInputEvent;
++
+ namespace Tempest {
+ 
+ class AndroidApi final : SystemApi {
+@@ -10,6 +13,27 @@ class AndroidApi final : SystemApi {
+     static std::filesystem::path internalDataPath();
+     static std::filesystem::path externalDataPath();
+ 
++    /// The application gets every input event of Android (keys, pads, touches) before Tempest: a non-zero result means that it is handled.
++    /// Called on the thread of the application; nullptr removes the handler.
++    using InputHandler = int32_t(*)(AInputEvent* event, void* user);
++    static void setInputHandler(InputHandler handler, void* user);
++
++    /// The surface of Android changes: it goes away when the application is in the background (another application,
++    /// a message, the home screen) and a new one comes back. The window of Tempest stays the same, this is the native
++    /// window of now (nullptr in the background); the swapchain makes its surface on it.
++    static void* nativeWindow();
++    /// grows each time the surface goes away or comes back: a surface made at another number is stale
++    static uint64_t nativeWindowGeneration();
++    /// the native windows from before the background, kept until the swapchain has left them
++    static void  releaseOldWindows();
++    /// Called on the thread of the application when the surface goes away, before Android takes it: the application
++    /// leaves the surface here (waits for the GPU, destroys the swapchain). nullptr removes the handler.
++    using WindowLostHandler = void(*)(void* user);
++    static void setWindowLostHandler(WindowLostHandler handler, void* user);
++    /// true: the game stays when its window goes away (the background) and waits for it; false (the default): the
++    /// window going away ends the game
++    static void setKeepInBackground(bool keep);
++
+   private:
+     AndroidApi() = default;
+ 

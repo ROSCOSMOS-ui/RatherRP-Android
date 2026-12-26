@@ -1,0 +1,256 @@
+#include "damagecalculator.h"
+
+#include "world/objects/npc.h"
+#include "world/objects/item.h"
+#include "world/world.h"
+#include "world/bullet.h"
+#include "gothic.h"
+
+#include <Tempest/Log>
+
+// https://forum.worldofplayers.de/forum/threads/127320-Damage-System?p=2198181#post2198181
+// https://strafkolonie-online.net/forum/board/thread/1895-info-erkl%C3%A4rung-der-berechnung-der-trefferchance-im-fernkampf/
+
+static float mix(float x, float y, float a) {
+  return x + (y-x)*a;
+  }
+
+DamageCalculator::Val DamageCalculator::damageValue(Npc& src, Npc& other, const Bullet* b, bool isSpell, const DamageCalculator::Damage& splDmg, const CollideMask bMsk) {
+  DamageCalculator::Val ret;
+  if(b!=nullptr) {
+    ret = rangeDamage(src,other,*b,bMsk,isSpell ? &splDmg : nullptr);
+    } else
+  if(isSpell) {
+    ret = rangeDamage(src,other,splDmg,bMsk);
+    }
+  else {
+    ret = swordDamage(src,other);
+    }
+
+#if 0
+  // debug
+  ret.value = MinDamage;
+#endif
+
+  {
+  // debug v2: who hits whom, what the bullet carries and what the weapon in hand says
+  auto& hs = src.handle();
+  auto& ho = other.handle();
+  Tempest::Log::d("DMG2: ",b!=nullptr ? "ranged" : "melee",
+                  " attacker='",std::string(src.displayName()),"' player=",int(src.isPlayer()),
+                  " target='",std::string(other.displayName()),"' player=",int(other.isPlayer()),
+                  " str=",src.attribute(Attribute::ATR_STRENGTH),
+                  " dex=",src.attribute(Attribute::ATR_DEXTERITY),
+                  " dtype=",damageTypeMask(src),
+                  " value=",ret.value);
+  Item* weapon = b!=nullptr ? src.currentRangedWeapon() : src.activeWeapon();
+  for(unsigned int i=0; i<zenkit::DamageType::NUM; ++i) {
+    int bulletDmg = b!=nullptr ? int(b->damage().val[i]) : int(splDmg.val[i]);
+    int itemDmg   = weapon!=nullptr ? int(weapon->handle().damage[i]) : -999;
+    Tempest::Log::d("DMG2:  type ",i," npcDamage=",hs.damage[i]," usedDmg=",bulletDmg," weaponItemDmg=",itemDmg," targetProt=",ho.protection[i]);
+    }
+  }
+
+  if(ret.hasHit && !ret.invincible && Gothic::inst().version().game==2)
+    ret.value = std::max<int32_t>(ret.value,MinDamage);
+  return ret;
+  }
+
+DamageCalculator::Val DamageCalculator::damageFall(Npc& npc, float speed) {
+  auto  gl = npc.guild();
+  auto& g  = npc.world().script().guildVal();
+
+  float   gravity     = DynamicWorld::gravity;
+  float   fallTime    = speed/gravity;
+  float   height      = 0.5f*std::abs(gravity)*fallTime*fallTime;
+  float   h0          = npc.falldownHeight();   // the same height as the one of the deep fall (the hero has more than the scripts say)
+  float   dmgPerMeter = float(g.falldown_damage[gl]);
+  int32_t prot        = npc.protection(::PROT_FALL);
+
+  Val ret;
+  ret.invincible = (prot<0);
+  ret.value      = int32_t(dmgPerMeter*(height-h0)/100.f - float(prot));
+  if(ret.value<=0 || ret.invincible) {
+    ret.value = 0;
+    return ret;
+    }
+  ret.hasHit = true;
+  return ret;
+  }
+
+DamageCalculator::Val DamageCalculator::rangeDamage(Npc& nsrc, Npc& nother, const Bullet& b, const CollideMask bMsk, const Damage* overrideDamage) {
+  float dist       = b.pathLength();
+  bool  noHit      = dist>float(MaxMagRange);
+  bool  invincible = !checkDamageMask(nsrc,nother,&b,overrideDamage);
+  auto  dmg        = overrideDamage!=nullptr ? *overrideDamage : b.damage();
+
+  if(!b.isSpell()) {
+    auto& script    = nsrc.world().script();
+    float hitChance = float(script.rand(100))/100.f;
+    float hitCh     = 0;
+    bool  g2        = Gothic::inst().version().game==2;
+    float refRange  = g2 ? ReferenceBowRangeG2 : ReferenceBowRangeG1;
+    float maxRange  = float(MaxBowRange);
+    float chance    = b.hitChance();
+
+    if(dist<refRange)
+      hitCh = mix(1.f, chance, (dist / refRange));
+    else if(dist<maxRange)
+      hitCh = mix(chance, 0.f, (dist-refRange) / (maxRange-refRange));
+    else
+      hitCh = 0;
+
+    noHit = (dist>float(MaxBowRange) || hitCh<=hitChance);
+
+    if(!g2 && !noHit && !invincible) {
+      const int32_t mul        = script.criticalDamageMultiplyer();
+      const int     critChance = int(script.rand(100));
+      if(std::lround(100.f * b.critChance())>critChance)
+        dmg *= mul;
+      }
+    }
+
+  if(noHit)
+    return Val(0,false,invincible);
+
+  if(invincible)
+    return Val(0,true,true);
+
+  if((bMsk & (COLL_APPLYDAMAGE | COLL_APPLYDOUBLEDAMAGE | COLL_APPLYHALVEDAMAGE | COLL_DOEVERYTHING))==0)
+    return Val(0,true,true);
+
+  return rangeDamage(nsrc,nother,dmg,bMsk);
+  }
+
+DamageCalculator::Val DamageCalculator::rangeDamage(Npc&, Npc& nother, Damage dmg, const CollideMask bMsk) {
+  auto& other = nother.handle();
+
+  if(bMsk & COLL_APPLYDOUBLEDAMAGE)
+    dmg*=2;
+  if(bMsk & COLL_APPLYHALVEDAMAGE)
+    dmg/=2;
+
+  int  value = 0;
+  bool invincible = true;
+  for(unsigned int i=0; i<zenkit::DamageType::NUM; ++i) {
+    if(dmg[size_t(i)]==0)
+      continue;
+    int vd = std::max(dmg[size_t(i)] - other.protection[i],0);
+    if(other.protection[i]>=0) { // Filter immune
+      value     += vd;
+      invincible = false;
+      }
+    }
+
+  return Val(value,true,invincible);
+  }
+
+DamageCalculator::Val DamageCalculator::swordDamage(Npc& nsrc, Npc& nother) {
+  if(!checkDamageMask(nsrc,nother,nullptr))
+    return Val(0,true,true);
+
+  auto& script = nsrc.world().script();
+  auto& src    = nsrc.handle();
+  auto& other  = nother.handle();
+
+  // Swords/Fists
+  const int dtype      = damageTypeMask(nsrc);
+  Talent    tal        = TALENT_UNKNOWN;
+  int       str        = nsrc.attribute(Attribute::ATR_STRENGTH);
+  int       critChance = int(script.rand(100));
+
+  int value = 0;
+
+  if(auto w = nsrc.inventory().activeWeapon()) {
+    if(w->is2H())
+      tal = TALENT_2H; else
+      tal = TALENT_1H;
+    }
+
+  if(Gothic::inst().version().game==2) {
+    if(nsrc.isMonster() && tal==TALENT_UNKNOWN) {
+      // regular monsters always do critical damage
+      critChance = -1;
+      }
+
+    // The strength is added once to the sum of the damage of all types, the protections of the types are summed: the dragons have
+    // 200 (400 of the undead one) strength + 149 fire + 1 fly = 350 (650): with the strength added to every type the undead dragon hit
+    // the best armor of a dragon hunter for 950 (549 of fire and 401 of fly) and killed the hero with one blow.
+    bool invincible = true;
+    int  dmg        = 0;
+    int  prot       = 0;
+    for(unsigned int i=0; i<zenkit::DamageType::NUM; ++i) {
+      if((dtype & (1<<i))==0)
+        continue;
+      if(other.protection[i]>=0) { // Filter immune
+        dmg  += src.damage[i];
+        prot += other.protection[i];
+        invincible = false;
+        }
+      }
+
+    if(!invincible) {
+      value = std::max(str + dmg - prot,0);
+      if(src.hitchance[tal]<=critChance)
+        value = (value-1)/10;
+      }
+
+    return Val(value,true,invincible);
+    } else {
+    bool invincible = true;
+    const int32_t mul = script.criticalDamageMultiplyer();
+    for(unsigned int i=0; i<zenkit::DamageType::NUM; ++i) {
+      if((dtype & (1<<i))==0)
+        continue;
+      int vd = 0;
+      if(nsrc.talentValue(tal)<=critChance)
+        vd = std::max(str +     src.damage[i] - other.protection[i],0); else
+        vd = std::max(str + mul*src.damage[i] - other.protection[i],0);
+      if(other.protection[i]>=0) { // Filter immune
+        value += vd;
+        invincible = false;
+        }
+      }
+
+    return Val(value,true,invincible);
+    }
+  }
+
+int32_t DamageCalculator::damageTypeMask(Npc& npc) {
+  if(auto w = npc.inventory().activeWeapon())
+    return w->handle().damage_type;
+  return npc.handle().damage_type;
+  }
+
+bool DamageCalculator::checkDamageMask(Npc& nsrc, Npc& nother, const Bullet* b, const Damage* overrideDamage) {
+  auto& other = nother.handle();
+
+  if(b!=nullptr) {
+    auto dmg = overrideDamage!=nullptr ? *overrideDamage : b->damage();
+    for(unsigned int i=0;i<zenkit::DamageType::NUM;++i) {
+      if(dmg[size_t(i)]>0 && other.protection[i]>=0)
+        return true;
+      }
+    } else {
+    const int dtype = damageTypeMask(nsrc);
+    for(unsigned int i=0;i<zenkit::DamageType::NUM;++i){
+      if((dtype & (1<<i))==0)
+        continue;
+      return true;
+      }
+    }
+
+  return false;
+  }
+
+DamageCalculator::Damage DamageCalculator::rangeDamageValue(Npc& src) {
+  const int dtype = damageTypeMask(src);
+  int d = Gothic::inst().version().game==2 ? src.attribute(Attribute::ATR_DEXTERITY) : 0;
+  Damage ret={};
+  for(unsigned int i=0;i<zenkit::DamageType::NUM;++i){
+    if((dtype & (1<<i))==0)
+      continue;
+    ret[size_t(i)] = d + src.handle().damage[i];
+    }
+  return ret;
+  }
