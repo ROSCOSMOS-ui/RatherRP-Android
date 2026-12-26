@@ -1813,7 +1813,7 @@ void MainWindow::render(){
       // CoM supplies its own menu recording. The vanilla startup WAV is a
       // long musical cue on the SFX device, independent of the music player.
       if(!Gothic::musicDef().hasRecordedMusic())
-        Gothic::inst().emitGlobalSoundWav("GAMESTART.WAV");
+        // GAMESTART.WAV disabled for Rather RP
       once=false;
       }
 

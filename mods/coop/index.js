@@ -1,16 +1,16 @@
-// Rather RP v3 — Оптимизированный клиентский мод (событийный инвентарь, серверное время/погода, NPC, анимации, смерть)
+// Rather RP v3.1 — Клиентский мод (проверено: ClientSync/HostSync, событийное золото, время/погода, 3D-ники, воскрешение)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
-const { HostSync, GuestSync } = require("./lib/npcsync.js");
+const { HostSync, ClientSync } = require("./lib/npcsync.js");
 const Visual = require("./lib/visual.js");
 const { Version, round } = require("./lib/protocol.js");
 
 const GOLD_INSTANCE = "ITMI_GOLD";
-const TICK_SEND_MS = 50;       // 20 Гц позиция + анимации
-const NPC_SEND_MS  = 100;      // 10 Гц синхронизация NPC (если мы NPC-хост)
-const INV_FALLBACK_MS = 60000; // редкая фоновая сверка (основная — событийная при изменении золота)
-const CONNECT_TIMEOUT_MS = 8000;
+const TICK_SEND_MS = 50;
+const NPC_SEND_MS  = 100;
+const INV_FALLBACK_MS = 60000;
+const CONNECT_TIMEOUT_MS = 10000;
 
 let clock = 0;
 let peer = null;
@@ -23,6 +23,7 @@ let lastInvFallback = 0;
 let lastKnownGold = null;
 let connectTimeout = null;
 let deathSent = false;
+let connectStarted = false;
 let trackedItems = new Set([GOLD_INSTANCE]);
 
 const visualTracker = new Visual.Tracker();
@@ -43,7 +44,7 @@ const env = {
 
 const avatars = new Avatars(env);
 const hostSync = new HostSync(env);
-const guestSync = new GuestSync(env);
+const clientSync = new ClientSync(env);
 
 function chatPush(text, color) {
   try {
@@ -164,7 +165,8 @@ function applyProfileStats(profile) {
 }
 
 function connectToServer() {
-  if (peer !== null) return;
+  if (peer !== null || connectStarted) return;
+  connectStarted = true;
   const { host, port } = getServerAddress();
   env.log("info", `Подключение к ${host}:${port}...`);
   peer = net.connect(host, port);
@@ -206,7 +208,7 @@ events.on("net:disconnect", (e) => {
   connected = false;
   isNpcHost = false;
   avatars.clear();
-  guestSync.clear();
+  clientSync.clear();
   hostSync.reset();
   if (typeof ui !== "undefined" && typeof ui.kick === "function") {
     ui.kick("Соединение с сервером Rather RP потеряно.");
@@ -299,7 +301,7 @@ events.on("net:message", (e) => {
     case "npc_role":
       isNpcHost = !!msg.host;
       if (isNpcHost) {
-        guestSync.clear();
+        clientSync.clear();
         hostSync.reset();
         hostSync.addPeer(peer);
       } else {
@@ -308,27 +310,26 @@ events.on("net:message", (e) => {
       break;
 
     case "n":
-      if (!isNpcHost) guestSync.onNpcs(msg, clock);
+      if (!isNpcHost) {
+        clientSync.apply(msg, clock, (ids) => sendMsg({ t: "need", ids }));
+      }
       break;
 
     case "spawn":
-      if (!isNpcHost) guestSync.onSpawn(msg);
+      if (!isNpcHost) clientSync.make(msg, clock);
       break;
 
     case "need":
       if (isNpcHost && Array.isArray(msg.ids)) {
-        const out = hostSync.onNeed(msg.ids);
-        if (out) sendMsg(out);
+        const e = hostSync.describe(msg.ids);
+        if (e && e.length > 0) sendMsg({ t: "spawn", e });
       }
       break;
 
     case "hit":
       if (isNpcHost) {
-        const npc = npcs.byId(msg.id);
-        if (npc && npc.valid) {
-          if (msg.f === 1 && typeof npc.finish === "function") npc.finish();
-          else if (Number.isFinite(msg.d)) npc.heal(-msg.d);
-        }
+        if (msg.f === 1) hostSync.finish(msg.id);
+        else if (Number.isFinite(msg.d)) hostSync.hit(msg.id, msg.d);
       }
       break;
 
@@ -365,13 +366,17 @@ events.on("chat:send", (text) => {
 
 events.on("world:change", () => {
   avatars.forget();
-  guestSync.forget();
+  clientSync.forget();
   hostSync.reset();
 });
 
 events.on("tick", ({ dt, time }) => {
   clock = time;
-  if (!connected || !player || !player.valid) return;
+  if (!player || !player.valid || !env.worldName()) return;
+
+  // Надёжный автоконнект сразу как только мир и игрок загрузились
+  if (!connectStarted) connectToServer();
+  if (!connected) return;
 
   if ((player.dead || player.health <= 0) && !deathSent) {
     deathSent = true;
@@ -388,7 +393,8 @@ events.on("tick", ({ dt, time }) => {
     const tags = [];
     for (const [id, av] of avatars.list) {
       if (av.npc && av.npc.valid) {
-        tags.push(`${(av.info.name || "").replace(/[|\n]/g, " ")}|${av.follow.x}|${av.follow.y + 115}|${av.follow.z}`);
+        const cleanName = (av.info.name || "").replace(/[|\n\r]/g, " ");
+        tags.push(`${cleanName}|${av.follow.x}|${av.follow.y + 115}|${av.follow.z}`);
       }
     }
     try { ui.setNametags(tags.join("\n")); } catch (_) {}
@@ -423,7 +429,6 @@ events.on("tick", ({ dt, time }) => {
       sendMsg({ t: "shot", s: [s[0], round(s[1]), round(s[2]), round(s[3]), round(s[4]), round(s[5]), round(s[6])] });
     }
 
-    // Событийная сверка золота: шлём пакет ТОЛЬКО если золото реально изменилось (или раз в 60с для страховки)
     const curGold = player.itemCount(GOLD_INSTANCE) || 0;
     if (lastKnownGold !== null && (curGold !== lastKnownGold || time - lastInvFallback >= INV_FALLBACK_MS)) {
       lastKnownGold = curGold;
@@ -438,7 +443,9 @@ events.on("tick", ({ dt, time }) => {
       const centers = [{ x: player.x, y: player.y, z: player.z }, ...avatars.positions()];
       hostSync.tick(time, centers, (_p, msg) => sendMsg(msg));
     } else {
-      guestSync.tick(dt, time, (msg) => sendMsg(msg));
+      clientSync.tick(dt, time, (id, d, f) => {
+        sendMsg(f ? { t: "hit", id, f: 1 } : { t: "hit", id, d: round(d) });
+      });
     }
   }
 });
@@ -446,8 +453,4 @@ events.on("tick", ({ dt, time }) => {
 events.on("shutdown", () => {
   if (connectTimeout) clearTimeout(connectTimeout);
   try { net.close(); } catch (_) {}
-});
-
-events.on("ready", () => {
-  setTimeout(connectToServer, 800);
 });
