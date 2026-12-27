@@ -199,6 +199,64 @@ JSValue count(JSContext* ctx, JSValueConst, int, JSValueConst*) {
   return JS_NewUint32(ctx,world==nullptr ? 0 : world->npcCount());
   }
 
+/// npcs.killAt(instance, x, y, z, radius): kill matching non-player NPC near coords (for persistent dead NPC sync)
+JSValue killAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<4)
+    return JS_NewBool(ctx, 0);
+  const std::string instName = js::str(ctx, argv[0]);
+  double x = 0, y = 0, z = 0, radius = 350.0;
+  if(JS_ToFloat64(ctx,&x,argv[1])!=0 || JS_ToFloat64(ctx,&y,argv[2])!=0 || JS_ToFloat64(ctx,&z,argv[3])!=0)
+    return JS_NewBool(ctx, 0);
+  if(argc>=5)
+    JS_ToFloat64(ctx,&radius,argv[4]);
+
+  const size_t sym = game::findInstance(*world, instName);
+  if(sym==size_t(-1))
+    return JS_NewBool(ctx, 0);
+
+  const Tempest::Vec3 target{float(x), float(y), float(z)};
+  Npc* best = nullptr;
+  float bestD2 = float(radius) * float(radius);
+  world->detectNpc(target, float(radius), [&](Npc& npc) {
+    if(npc.isPlayer() || npc.isPuppet() || npc.isDead())
+      return;
+    if(npc.instanceSymbol()!=sym)
+      return;
+    const auto d = npc.position() - target;
+    const float d2 = d.quadLength();
+    if(d2 <= bestD2) {
+      bestD2 = d2;
+      best   = &npc;
+      }
+    });
+  if(best==nullptr)
+    return JS_NewBool(ctx, 0);
+  const int32_t hp = best->attribute(ATR_HITPOINTS);
+  if(hp > 0)
+    best->changeAttribute(ATR_HITPOINTS, -hp, false);
+  return JS_NewBool(ctx, 1);
+  }
+
+/// npcs.removeCorpseItem(uid, instance, count): remove looted item from a corpse/NPC inventory
+JSValue removeCorpseItem(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<3)
+    return JS_NewBool(ctx, 0);
+  uint32_t uid = 0, cnt = 0;
+  const std::string instName = js::str(ctx, argv[1]);
+  if(JS_ToUint32(ctx,&uid,argv[0])!=0 || JS_ToUint32(ctx,&cnt,argv[2])!=0 || instName.empty() || cnt==0)
+    return JS_NewBool(ctx, 0);
+  Npc* npc = world->npcByUid(uid);
+  if(npc==nullptr || npc->isPlayer())
+    return JS_NewBool(ctx, 0);
+  const size_t sym = game::findInstance(*world, instName);
+  if(sym==size_t(-1))
+    return JS_NewBool(ctx, 0);
+  npc->delItem(sym, cnt);
+  return JS_NewBool(ctx, 1);
+  }
+
 }
 
 /// npcs: characters of the world
@@ -211,6 +269,8 @@ void game::installNpcs(JSContext* ctx) {
   js::fn(ctx,npcs,"byId",  byId,1);
   js::fn(ctx,npcs,"spawn", spawn,5);
   js::fn(ctx,npcs,"snapshot",snapshot,2);
+  js::fn(ctx,npcs,"killAt",  killAt,5);
+  js::fn(ctx,npcs,"removeCorpseItem", removeCorpseItem,3);
   JS_SetPropertyStr(ctx,global,"npcs",npcs);
   JS_FreeValue(ctx,global);
   }

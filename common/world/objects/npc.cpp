@@ -4762,17 +4762,81 @@ void Npc::onWldItemRemoved(const Item& itm) {
   }
 
 void Npc::addItem(size_t id, Interactive &chest, size_t count) {
+  const size_t beforeCnt = chest.inventory().itemCount(id);
   Inventory::transfer(invent,chest.inventory(),nullptr,id,count,owner);
+  const size_t afterCnt  = chest.inventory().itemCount(id);
+  const size_t movedCnt  = beforeCnt > afterCnt ? (beforeCnt - afterCnt) : 0;
   notifyItemTaken(invent.getItem(id));
+  if(isPlayer() && movedCnt > 0 && Scripting::ModHost::inst().hasHandlers("player:chest_take")) {
+    auto* sym = owner.script().findSymbol(id);
+    std::string instName = sym!=nullptr ? std::string(sym->name()) : std::string();
+    std::string tagStr(chest.tag());
+    std::string schemeStr(chest.schemeName());
+    const Tempest::Vec3 pos = chest.position();
+    Scripting::ModHost::inst().emit("player:chest_take", [tagStr, schemeStr, pos, instName, movedCnt](JSContext* ctx) {
+      JSValue obj = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, obj, "tag",      JS_NewString(ctx, tagStr.c_str()));
+      JS_SetPropertyStr(ctx, obj, "scheme",   JS_NewString(ctx, schemeStr.c_str()));
+      JS_SetPropertyStr(ctx, obj, "x",        JS_NewFloat64(ctx, double(pos.x)));
+      JS_SetPropertyStr(ctx, obj, "y",        JS_NewFloat64(ctx, double(pos.y)));
+      JS_SetPropertyStr(ctx, obj, "z",        JS_NewFloat64(ctx, double(pos.z)));
+      JS_SetPropertyStr(ctx, obj, "instance", JS_NewString(ctx, instName.c_str()));
+      JS_SetPropertyStr(ctx, obj, "count",    JS_NewUint32(ctx, uint32_t(movedCnt)));
+      return obj;
+      });
+    }
   }
 
 void Npc::addItem(size_t id, Npc &from, size_t count) {
+  const size_t beforeCnt = from.invent.itemCount(id);
   Inventory::transfer(invent,from.invent,&from,id,count,owner);
+  const size_t afterCnt  = from.invent.itemCount(id);
+  const size_t movedCnt  = beforeCnt > afterCnt ? (beforeCnt - afterCnt) : 0;
   notifyItemTaken(invent.getItem(id));
+  if(isPlayer() && movedCnt > 0 && Scripting::ModHost::inst().hasHandlers("player:corpse_loot")) {
+    auto* sym    = owner.script().findSymbol(id);
+    auto* npcSym = owner.script().findSymbol(from.instanceSymbol());
+    std::string instName    = sym!=nullptr ? std::string(sym->name()) : std::string();
+    std::string npcInstName = npcSym!=nullptr ? std::string(npcSym->name()) : std::string();
+    const uint32_t fromUid  = from.uid();
+    const Tempest::Vec3 pos = from.position();
+    Scripting::ModHost::inst().emit("player:corpse_loot", [fromUid, npcInstName, pos, instName, movedCnt](JSContext* ctx) {
+      JSValue obj = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, obj, "uid",         JS_NewUint32(ctx, fromUid));
+      JS_SetPropertyStr(ctx, obj, "npcInstance", JS_NewString(ctx, npcInstName.c_str()));
+      JS_SetPropertyStr(ctx, obj, "x",           JS_NewFloat64(ctx, double(pos.x)));
+      JS_SetPropertyStr(ctx, obj, "y",           JS_NewFloat64(ctx, double(pos.y)));
+      JS_SetPropertyStr(ctx, obj, "z",           JS_NewFloat64(ctx, double(pos.z)));
+      JS_SetPropertyStr(ctx, obj, "instance",    JS_NewString(ctx, instName.c_str()));
+      JS_SetPropertyStr(ctx, obj, "count",       JS_NewUint32(ctx, uint32_t(movedCnt)));
+      return obj;
+      });
+    }
   }
 
 void Npc::moveItem(size_t id, Interactive &to, size_t count) {
+  const size_t beforeCnt = invent.itemCount(id);
   Inventory::transfer(to.inventory(),invent,this,id,count,owner);
+  const size_t afterCnt  = invent.itemCount(id);
+  const size_t movedCnt  = beforeCnt > afterCnt ? (beforeCnt - afterCnt) : 0;
+  if(isPlayer() && movedCnt > 0 && Scripting::ModHost::inst().hasHandlers("player:chest_put")) {
+    auto* sym = owner.script().findSymbol(id);
+    std::string instName = sym!=nullptr ? std::string(sym->name()) : std::string();
+    std::string tagStr(to.tag());
+    std::string schemeStr(to.schemeName());
+    const Tempest::Vec3 pos = to.position();
+    Scripting::ModHost::inst().emit("player:chest_put", [tagStr, schemeStr, pos, instName, movedCnt](JSContext* ctx) {
+      JSValue obj = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, obj, "tag",      JS_NewString(ctx, tagStr.c_str()));
+      JS_SetPropertyStr(ctx, obj, "scheme",   JS_NewString(ctx, schemeStr.c_str()));
+      JS_SetPropertyStr(ctx, obj, "x",        JS_NewFloat64(ctx, double(pos.x)));
+      JS_SetPropertyStr(ctx, obj, "y",        JS_NewFloat64(ctx, double(pos.y)));
+      JS_SetPropertyStr(ctx, obj, "z",        JS_NewFloat64(ctx, double(pos.z)));
+      JS_SetPropertyStr(ctx, obj, "instance", JS_NewString(ctx, instName.c_str()));
+      JS_SetPropertyStr(ctx, obj, "count",    JS_NewUint32(ctx, uint32_t(movedCnt)));
+      return obj;
+      });
+    }
   }
 
 void Npc::sellItem(size_t id, Npc &to, size_t count) {

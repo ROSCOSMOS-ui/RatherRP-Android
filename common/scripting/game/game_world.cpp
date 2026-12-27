@@ -7,6 +7,7 @@
 #include "game/gametime.h"
 #include "gothic.h"
 #include "world/objects/item.h"
+#include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
 #include "world/world.h"
@@ -190,6 +191,117 @@ JSValue visuals(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   return arr;
   }
 
+Interactive* findMobsiNear(World& world, const Tempest::Vec3& target, float maxDist, bool containerOnly, std::string_view schemeFilter) {
+  Interactive* best = nullptr;
+  float        bestD2 = maxDist * maxDist;
+  for(uint32_t i=0; ; ++i) {
+    Interactive* m = world.mobsiById(i);
+    if(m==nullptr)
+      break;
+    if(containerOnly && !m->isContainer())
+      continue;
+    if(!schemeFilter.empty() && m->schemeName()!=schemeFilter)
+      continue;
+    const auto d = m->position() - target;
+    const float d2 = d.quadLength();
+    if(d2 <= bestD2) {
+      bestD2 = d2;
+      best   = m;
+      }
+    }
+  return best;
+  }
+
+/// world.setChestContents(x, y, z, itemsArray): replace container inventory with [{instance, count}, ...]
+JSValue setChestContents(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<4 || !JS_IsArray(ctx, argv[3]))
+    return JS_NewBool(ctx, 0);
+  double x = 0, y = 0, z = 0;
+  if(JS_ToFloat64(ctx,&x,argv[0])!=0 || JS_ToFloat64(ctx,&y,argv[1])!=0 || JS_ToFloat64(ctx,&z,argv[2])!=0)
+    return JS_NewBool(ctx, 0);
+  const Tempest::Vec3 target{float(x), float(y), float(z)};
+  Interactive* ch = findMobsiNear(*world, target, 80.0f, true, "");
+  if(ch==nullptr)
+    return JS_NewBool(ctx, 0);
+
+  ch->inventory().clear(world->script(), *ch, true);
+  JSValue lenVal = JS_GetPropertyStr(ctx, argv[3], "length");
+  uint32_t len = 0;
+  JS_ToUint32(ctx, &len, lenVal);
+  JS_FreeValue(ctx, lenVal);
+
+  for(uint32_t i=0; i<len; ++i) {
+    JSValue row = JS_GetPropertyUint32(ctx, argv[3], i);
+    if(JS_IsObject(row)) {
+      JSValue instVal = JS_GetPropertyStr(ctx, row, "instance");
+      JSValue cntVal  = JS_GetPropertyStr(ctx, row, "count");
+      const std::string instName = js::str(ctx, instVal);
+      uint32_t cnt = 0;
+      JS_ToUint32(ctx, &cnt, cntVal);
+      JS_FreeValue(ctx, instVal);
+      JS_FreeValue(ctx, cntVal);
+      if(!instName.empty() && cnt>0) {
+        const size_t sym = game::findInstance(*world, instName);
+        if(sym!=size_t(-1))
+          ch->inventory().addItem(sym, size_t(cnt), *world);
+        }
+      }
+    JS_FreeValue(ctx, row);
+    }
+  return JS_NewBool(ctx, 1);
+  }
+
+/// world.setChestUnlocked(x, y, z, unlocked): mark container/door cracked or locked
+JSValue setChestUnlocked(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<4)
+    return JS_NewBool(ctx, 0);
+  double x = 0, y = 0, z = 0;
+  if(JS_ToFloat64(ctx,&x,argv[0])!=0 || JS_ToFloat64(ctx,&y,argv[1])!=0 || JS_ToFloat64(ctx,&z,argv[2])!=0)
+    return JS_NewBool(ctx, 0);
+  const bool unlocked = JS_ToBool(ctx, argv[3])!=0;
+  const Tempest::Vec3 target{float(x), float(y), float(z)};
+  Interactive* ch = findMobsiNear(*world, target, 80.0f, false, "");
+  if(ch==nullptr)
+    return JS_NewBool(ctx, 0);
+  ch->setAsCracked(unlocked);
+  return JS_NewBool(ctx, 1);
+  }
+
+/// world.closeChest(): detach player from active container interaction (e.g. lock denied)
+JSValue closeChest(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+  auto* pl = Gothic::inst().player();
+  if(pl==nullptr || pl->interactive()==nullptr)
+    return JS_NewBool(ctx, 0);
+  if(pl->interactive()->isContainer()) {
+    pl->setInteraction(nullptr, true);
+    return JS_NewBool(ctx, 1);
+    }
+  return JS_NewBool(ctx, 0);
+  }
+
+/// world.setMobStateAt(scheme, x, y, z, state): sync door/switch/lever state
+JSValue setMobStateAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<5)
+    return JS_NewBool(ctx, 0);
+  const std::string scheme = js::str(ctx, argv[0]);
+  double x = 0, y = 0, z = 0;
+  int32_t st = 0;
+  if(JS_ToFloat64(ctx,&x,argv[1])!=0 || JS_ToFloat64(ctx,&y,argv[2])!=0 || JS_ToFloat64(ctx,&z,argv[3])!=0 || JS_ToInt32(ctx,&st,argv[4])!=0)
+    return JS_NewBool(ctx, 0);
+  const Tempest::Vec3 target{float(x), float(y), float(z)};
+  Interactive* m = findMobsiNear(*world, target, 80.0f, false, scheme);
+  if(m==nullptr && !scheme.empty())
+    m = findMobsiNear(*world, target, 80.0f, false, "");
+  if(m==nullptr || m->isContainer())
+    return JS_NewBool(ctx, 0);
+  if(m->stateId()==st)
+    return JS_NewBool(ctx, 1);
+  return JS_NewBool(ctx, m->setMobState(m->schemeName(), st) ? 1 : 0);
+  }
+
 }
 
 /// world: the name of the world, the time, the way points
@@ -205,6 +317,10 @@ void game::installWorld(JSContext* ctx) {
   js::fn(ctx,world,"shoot",   shoot,7);
   js::fn(ctx,world,"setHiddenVisuals",setHiddenVisuals,1);
   js::fn(ctx,world,"visuals", visuals,2);
+  js::fn(ctx,world,"setChestContents", setChestContents,4);
+  js::fn(ctx,world,"setChestUnlocked", setChestUnlocked,4);
+  js::fn(ctx,world,"closeChest",       closeChest,0);
+  js::fn(ctx,world,"setMobStateAt",    setMobStateAt,5);
   JS_SetPropertyStr(ctx,global,"world",world);
   JS_FreeValue(ctx,global);
   }

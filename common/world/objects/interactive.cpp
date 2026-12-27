@@ -12,6 +12,7 @@
 #include "world/world.h"
 #include "utils/dbgpainter.h"
 #include "gothic.h"
+#include "scripting/modhost.h"
 
 static Npc::Anim toNpcAnim(Interactive::Anim dir) {
   switch(dir) {
@@ -724,7 +725,23 @@ bool Interactive::checkUseConditions(Npc& npc) {
     const bool             needToPicklock = (pickLockStr.size()>0);
 
     if(keyInst!=size_t(-1) && (isLockCracked || npc.itemCount(keyInst)>0)) {
+      const bool wasCracked = isLockCracked;
       isLockCracked = true;
+      if(!wasCracked && isContainer() && Scripting::ModHost::inst().hasHandlers("player:chest_unlock")) {
+        std::string tagStr(tag());
+        std::string schemeStr(schemeName());
+        const Tempest::Vec3 pos = position();
+        Scripting::ModHost::inst().emit("player:chest_unlock", [tagStr, schemeStr, pos](JSContext* ctx) {
+          JSValue obj = JS_NewObject(ctx);
+          JS_SetPropertyStr(ctx, obj, "tag",     JS_NewString(ctx, tagStr.c_str()));
+          JS_SetPropertyStr(ctx, obj, "scheme",  JS_NewString(ctx, schemeStr.c_str()));
+          JS_SetPropertyStr(ctx, obj, "x",       JS_NewFloat64(ctx, double(pos.x)));
+          JS_SetPropertyStr(ctx, obj, "y",       JS_NewFloat64(ctx, double(pos.y)));
+          JS_SetPropertyStr(ctx, obj, "z",       JS_NewFloat64(ctx, double(pos.z)));
+          JS_SetPropertyStr(ctx, obj, "cracked", JS_NewBool(ctx, 1));
+          return obj;
+          });
+        }
       return true;
       }
     if(needToPicklock && (isLockCracked || canLockPick)) {
@@ -1070,8 +1087,26 @@ bool Interactive::setAnim(Npc* npc, Anim dir) {
   }
 
 void Interactive::setState(int st) {
+  const int prev = state;
   state = st;
   onStateChanged();
+  if(prev!=st && !isContainer() && Scripting::ModHost::inst().hasHandlers("world:mob_state")) {
+    std::string tagStr(tag());
+    std::string schemeStr(schemeName());
+    const Tempest::Vec3 pos = position();
+    const bool doorFlag = isDoor();
+    Scripting::ModHost::inst().emit("world:mob_state", [tagStr, schemeStr, pos, st, doorFlag](JSContext* ctx) {
+      JSValue obj = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, obj, "tag",    JS_NewString(ctx, tagStr.c_str()));
+      JS_SetPropertyStr(ctx, obj, "scheme", JS_NewString(ctx, schemeStr.c_str()));
+      JS_SetPropertyStr(ctx, obj, "x",      JS_NewFloat64(ctx, double(pos.x)));
+      JS_SetPropertyStr(ctx, obj, "y",      JS_NewFloat64(ctx, double(pos.y)));
+      JS_SetPropertyStr(ctx, obj, "z",      JS_NewFloat64(ctx, double(pos.z)));
+      JS_SetPropertyStr(ctx, obj, "state",  JS_NewInt32(ctx, int32_t(st)));
+      JS_SetPropertyStr(ctx, obj, "isDoor", JS_NewBool(ctx, doorFlag ? 1 : 0));
+      return obj;
+      });
+    }
   }
 
 const Animation::Sequence* Interactive::animNpc(const AnimationSolver &solver, Anim t) const {

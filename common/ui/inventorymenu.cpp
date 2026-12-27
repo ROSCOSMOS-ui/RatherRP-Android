@@ -152,7 +152,51 @@ InventoryMenu::InventoryMenu(const KeyCodec& key)
 InventoryMenu::~InventoryMenu() {
   }
 
+static void emitChestUiEvent(const char* evtName, Interactive* ch, Npc* pl, bool includeItems) {
+  if(ch==nullptr || pl==nullptr || !Scripting::ModHost::inst().hasHandlers(evtName))
+    return;
+  std::string tagStr(ch->tag());
+  std::string schemeStr(ch->schemeName());
+  const Tempest::Vec3 pos = ch->position();
+  const bool locked  = ch->isLocked();
+  const bool cracked = ch->isCracked();
+  std::vector<std::pair<std::string, uint32_t>> items;
+  if(includeItems) {
+    auto& sc = pl->world().script();
+    for(auto it = ch->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+      auto* sym = sc.findSymbol(it->clsId());
+      if(sym!=nullptr && it.count()>0)
+        items.emplace_back(std::string(sym->name()), uint32_t(it.count()));
+      }
+    }
+  Scripting::ModHost::inst().emit(evtName, [tagStr, schemeStr, pos, locked, cracked, items, includeItems](JSContext* ctx) {
+    JSValue obj = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx, obj, "tag",     JS_NewString(ctx, tagStr.c_str()));
+    JS_SetPropertyStr(ctx, obj, "scheme",  JS_NewString(ctx, schemeStr.c_str()));
+    JS_SetPropertyStr(ctx, obj, "x",       JS_NewFloat64(ctx, double(pos.x)));
+    JS_SetPropertyStr(ctx, obj, "y",       JS_NewFloat64(ctx, double(pos.y)));
+    JS_SetPropertyStr(ctx, obj, "z",       JS_NewFloat64(ctx, double(pos.z)));
+    JS_SetPropertyStr(ctx, obj, "locked",  JS_NewBool(ctx, locked ? 1 : 0));
+    JS_SetPropertyStr(ctx, obj, "cracked", JS_NewBool(ctx, cracked ? 1 : 0));
+    if(includeItems) {
+      JSValue arr = JS_NewArray(ctx);
+      uint32_t idx = 0;
+      for(const auto& p : items) {
+        JSValue row = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, row, "instance", JS_NewString(ctx, p.first.c_str()));
+        JS_SetPropertyStr(ctx, row, "count",    JS_NewUint32(ctx, p.second));
+        JS_SetPropertyUint32(ctx, arr, idx++, row);
+        }
+      JS_SetPropertyStr(ctx, obj, "items", arr);
+      }
+    return obj;
+    });
+  }
+
 void InventoryMenu::close() {
+  const bool wasChest = (state==State::Chest || state==State::LockPicking) && chest!=nullptr;
+  Interactive* closedChest = chest;
+  Npc*         closedPl    = player;
   infoItem.reset();
   if(state!=State::Closed) {
     if(state==State::Trade)
@@ -162,6 +206,9 @@ void InventoryMenu::close() {
   renderer.reset(true);
   takeTimer.stop();
   state  = State::Closed;
+  chest  = nullptr;
+  if(wasChest)
+    emitChestUiEvent("player:chest_close", closedChest, closedPl, false);
   }
 
 void InventoryMenu::open(Npc &pl) {
@@ -251,6 +298,7 @@ void InventoryMenu::open(Npc &pl, Interactive &ch) {
   syncScriptCategory(true);
   adjustScroll();
   update();
+  emitChestUiEvent("player:chest_open", &ch, &pl, true);
   }
 
 InventoryMenu::State InventoryMenu::isOpen() const {
@@ -277,8 +325,9 @@ void InventoryMenu::tick(uint64_t /*dt*/) {
     }
 
   if(state==State::LockPicking) {
-    if(chest->isCracked()) {
+    if(chest!=nullptr && chest->isCracked()) {
       state = State::Chest;
+      emitChestUiEvent("player:chest_unlock", chest, player, false);
       return;
       }
     }

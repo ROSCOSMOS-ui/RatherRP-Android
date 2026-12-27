@@ -1,4 +1,4 @@
-// Rather RP v6 — Клиентский мод (полная нативная синхронизация предметов, дропа, подбора, статических предметов мира, инвентаря, сюжета, 3D-ников, белого чата)
+// Rather RP v7 — Клиентский мод (полная нативная синхронизация предметов, дропа, подбора, статических предметов мира, инвентаря, сюжета, 3D-ников, белого чата)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -35,7 +35,10 @@ let lastStoryMap = new Map();
 // Учет недавних нативных pickup/drop, чтобы inv_delta не дублировал их в БД
 const recentPickupBudget = new Map(); // instance -> { count, until }
 const spawnedGroundIds = new Set();   // server ground_items.id, заспавненные локально
-const knownTakenItems = new Map();    // key -> { instance, x, y, z }
+const knownTakenItems = new Map();
+const knownDeadNpcs = new Map();
+const reportedDeadUids = new Set();
+let applyingMobSync = false;    // key -> { instance, x, y, z }
 
 const visualTracker = new Visual.Tracker();
 const playersInfo = new Map();
@@ -154,6 +157,8 @@ function applyWorldSnapshot(msg) {
   }
   spawnedGroundIds.clear();
   knownTakenItems.clear();
+  knownDeadNpcs.clear();
+  reportedDeadUids.clear();
 
   if (Array.isArray(msg.taken_items)) {
     for (const ti of msg.taken_items) {
@@ -166,6 +171,44 @@ function applyWorldSnapshot(msg) {
     for (const gi of msg.ground_items) {
       if (!gi || !gi.instance) continue;
       spawnGroundItemNative(gi.id, gi.instance, gi.count, gi.x, gi.y, gi.z);
+    }
+  }
+
+  // Phase 2: Containers (unlocked state + contents)
+  if (Array.isArray(msg.containers) && typeof world !== "undefined") {
+    for (const c of msg.containers) {
+      if (!c) continue;
+      try {
+        if (typeof world.setChestUnlocked === "function" && c.cracked) {
+          world.setChestUnlocked(c.x, c.y, c.z, true);
+        }
+        if (typeof world.setChestContents === "function" && Array.isArray(c.items)) {
+          world.setChestContents(c.x, c.y, c.z, c.items);
+        }
+      } catch (_) {}
+    }
+  }
+
+  // Phase 2: Doors, switches, levers (mobsi states)
+  if (Array.isArray(msg.mobsi) && typeof world !== "undefined" && typeof world.setMobStateAt === "function") {
+    applyingMobSync = true;
+    try {
+      for (const m of msg.mobsi) {
+        if (!m) continue;
+        try { world.setMobStateAt(m.scheme || "", m.x, m.y, m.z, m.state); } catch (_) {}
+      }
+    } finally {
+      applyingMobSync = false;
+    }
+  }
+
+  // Phase 2: Persistent dead NPCs
+  knownDeadNpcs.clear();
+  if (Array.isArray(msg.dead_npcs) && typeof npcs !== "undefined" && typeof npcs.killAt === "function") {
+    for (const d of msg.dead_npcs) {
+      if (!d || !d.instance) continue;
+      if (d.key) knownDeadNpcs.set(d.key, d);
+      try { npcs.killAt(d.instance, d.x, d.y, d.z, 350); } catch (_) {}
     }
   }
 }
@@ -372,8 +415,8 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("Rather RP v6.1 подключён! Нажмите на чат, чтобы открыть.");
-  env.log("info", "CONNECTED v6.1 nick=" + getNickname());
+  chatPush("Rather RP v7 подключён! Нажмите на чат, чтобы открыть.");
+  env.log("info", "CONNECTED v7 nick=" + getNickname());
 });
 
 events.on("net:error", (e) => {
@@ -467,6 +510,59 @@ events.on("net:message", (e) => {
       env.log("info", `[WORLD_ITEM_REMOVE] ${msg.instance} key=${msg.key || ""}`);
       if (msg.key) knownTakenItems.set(msg.key, msg);
       removeStaticWorldItemNative(msg.instance, msg.x, msg.y, msg.z);
+      break;
+
+    case "chest_sync":
+      env.log("info", `[CHEST_SYNC] key=${msg.key || ""} items=${(msg.items||[]).length}`);
+      if (typeof world !== "undefined") {
+        try {
+          if (msg.cracked && typeof world.setChestUnlocked === "function") {
+            world.setChestUnlocked(msg.x, msg.y, msg.z, true);
+          }
+          if (Array.isArray(msg.items) && typeof world.setChestContents === "function") {
+            world.setChestContents(msg.x, msg.y, msg.z, msg.items);
+          }
+        } catch (_) {}
+      }
+      break;
+
+    case "chest_denied":
+      env.log("info", `[CHEST_DENIED] holder=${msg.holder || "?"}`);
+      if (typeof world !== "undefined" && typeof world.closeChest === "function") {
+        try { world.closeChest(); } catch (_) {}
+      }
+      chatPush(`Сундук занят игроком ${msg.holder || "..."}`);
+      break;
+
+    case "chest_unlock_sync":
+      env.log("info", `[CHEST_UNLOCK] key=${msg.key || ""}`);
+      if (typeof world !== "undefined" && typeof world.setChestUnlocked === "function") {
+        try { world.setChestUnlocked(msg.x, msg.y, msg.z, true); } catch (_) {}
+      }
+      break;
+
+    case "mob_state_sync":
+      env.log("info", `[MOB_STATE] ${msg.scheme || msg.tag || ""} -> ${msg.state}`);
+      if (typeof world !== "undefined" && typeof world.setMobStateAt === "function") {
+        applyingMobSync = true;
+        try { world.setMobStateAt(msg.scheme || "", msg.x, msg.y, msg.z, msg.state); } catch (_) {}
+        applyingMobSync = false;
+      }
+      break;
+
+    case "npc_death_sync":
+      env.log("info", `[NPC_DEATH_SYNC] ${msg.instance} @ ${msg.x},${msg.y},${msg.z}`);
+      if (msg.key) knownDeadNpcs.set(msg.key, msg);
+      if (typeof npcs !== "undefined" && typeof npcs.killAt === "function") {
+        try { npcs.killAt(msg.instance, msg.x, msg.y, msg.z, 350); } catch (_) {}
+      }
+      break;
+
+    case "corpse_loot_sync":
+      env.log("info", `[CORPSE_LOOT_SYNC] uid=${msg.uid} ${msg.instance} x${msg.count}`);
+      if (typeof npcs !== "undefined" && typeof npcs.removeCorpseItem === "function" && msg.uid) {
+        try { npcs.removeCorpseItem(msg.uid, msg.instance, msg.count || 1); } catch (_) {}
+      }
       break;
 
     case "skills_sync":
@@ -772,3 +868,156 @@ events.on("shutdown", () => {
   if (connectTimeout) clearTimeout(connectTimeout);
   try { net.close(); } catch (_) {}
 });
+
+
+// ======================== PHASE 2: NATIVE EVENT HOOKS ========================
+
+events.on("player:chest_open", (e) => {
+  if (!connected || !e) return;
+  env.log("info", `[CHEST_OPEN] ${e.tag || e.scheme || ""} @ ${round(e.x)},${round(e.y)},${round(e.z)} items=${(e.items||[]).length}`);
+  sendMsg({
+    t: "chest_open",
+    tag: String(e.tag || ""),
+    scheme: String(e.scheme || ""),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+    cracked: !!e.cracked,
+    items: Array.isArray(e.items) ? e.items : [],
+  });
+});
+
+events.on("player:chest_close", (e) => {
+  if (!connected || !e) return;
+  env.log("info", `[CHEST_CLOSE] ${e.tag || e.scheme || ""}`);
+  sendMsg({
+    t: "chest_close",
+    tag: String(e.tag || ""),
+    scheme: String(e.scheme || ""),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+  });
+});
+
+events.on("player:chest_unlock", (e) => {
+  if (!connected || !e) return;
+  env.log("info", `[CHEST_UNLOCK_LOCAL] ${e.tag || e.scheme || ""}`);
+  sendMsg({
+    t: "chest_unlock",
+    tag: String(e.tag || ""),
+    scheme: String(e.scheme || ""),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+  });
+});
+
+events.on("player:chest_take", (e) => {
+  if (!connected || !e || !e.instance) return;
+  const inst = String(e.instance).toUpperCase();
+  const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
+  notePickupBudget(inst, cnt);
+  env.log("info", `[CHEST_TAKE] ${inst} x${cnt}`);
+  sendMsg({
+    t: "chest_take",
+    tag: String(e.tag || ""),
+    scheme: String(e.scheme || ""),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+    instance: inst,
+    count: cnt,
+  });
+});
+
+events.on("player:chest_put", (e) => {
+  if (!connected || !e || !e.instance) return;
+  const inst = String(e.instance).toUpperCase();
+  const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
+  // Сразу уменьшаем локальный снимок, чтобы inv_delta не продублировал трату
+  if (lastInvMap instanceof Map && lastInvMap.has(inst)) {
+    const next = Math.max(0, (lastInvMap.get(inst) || 0) - cnt);
+    if (next > 0) lastInvMap.set(inst, next);
+    else lastInvMap.delete(inst);
+  }
+  env.log("info", `[CHEST_PUT] ${inst} x${cnt}`);
+  sendMsg({
+    t: "chest_put",
+    tag: String(e.tag || ""),
+    scheme: String(e.scheme || ""),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+    instance: inst,
+    count: cnt,
+  });
+});
+
+events.on("world:mob_state", (e) => {
+  if (!connected || !e || applyingMobSync) return;
+  env.log("info", `[MOB_STATE_LOCAL] ${e.scheme || e.tag || ""} state=${e.state}`);
+  sendMsg({
+    t: "mob_state",
+    tag: String(e.tag || ""),
+    scheme: String(e.scheme || ""),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+    state: Math.trunc(Number(e.state) || 0),
+    isDoor: !!e.isDoor,
+  });
+});
+
+events.on("player:corpse_loot", (e) => {
+  if (!connected || !e || !e.instance) return;
+  const inst = String(e.instance).toUpperCase();
+  const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
+  notePickupBudget(inst, cnt);
+  env.log("info", `[CORPSE_LOOT] uid=${e.uid || 0} ${inst} x${cnt}`);
+  sendMsg({
+    t: "corpse_loot",
+    uid: Math.trunc(Number(e.uid) || 0),
+    npcInstance: String(e.npcInstance || "").toUpperCase(),
+    x: round(Number(e.x) || 0),
+    y: round(Number(e.y) || 0),
+    z: round(Number(e.z) || 0),
+    instance: inst,
+    count: cnt,
+  });
+});
+
+// Периодическая проверка смертей НПС/монстров и повторное применение dead_npcs при подгрузке сектора
+setInterval(() => {
+  if (!connected || !player || !player.valid) return;
+  try {
+    if (typeof npcs !== "undefined" && typeof npcs.nearby === "function") {
+      const near = npcs.nearby(2500);
+      if (Array.isArray(near)) {
+        for (const n of near) {
+          if (!n || n.isPuppet || n.isPlayer) continue;
+          const uid = n.id;
+          if (!uid || reportedDeadUids.has(uid)) continue;
+          if (n.isDead || (typeof n.hp === "number" && n.hp <= 0)) {
+            reportedDeadUids.add(uid);
+            const inst = String(n.instance || "").toUpperCase();
+            if (inst) {
+              sendMsg({
+                t: "npc_death",
+                instance: inst,
+                x: round(Number(n.x) || 0),
+                y: round(Number(n.y) || 0),
+                z: round(Number(n.z) || 0),
+              });
+            }
+          }
+        }
+      }
+    }
+    if (knownDeadNpcs.size > 0 && typeof npcs !== "undefined" && typeof npcs.killAt === "function") {
+      for (const d of knownDeadNpcs.values()) {
+        try { npcs.killAt(d.instance, d.x, d.y, d.z, 350); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}, 1500);
