@@ -13,6 +13,8 @@
 #include "utils/keycodec.h"
 #include "gothic.h"
 #include "resources.h"
+#include "scripting/modhost.h"
+#include "scripting/gameapi.h"
 
 using namespace Tempest;
 
@@ -658,7 +660,23 @@ void InventoryMenu::onTakeStuff() {
       }
     }
   else if(state==State::Equip) {
-    player->dropItem(it->clsId(),itemCount);
+    auto* world = Gothic::inst().world();
+    if(world!=nullptr && Scripting::ModHost::inst().hasHandlers("player:drop")) {
+      const std::string instName = Scripting::game::instanceName(*world, it->clsId());
+      const uint32_t    dropCnt  = uint32_t(itemCount);
+      const auto        pos      = player->position();
+      Scripting::ModHost::inst().emit("player:drop", [instName, dropCnt, pos](JSContext* ctx) {
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "instance", JS_NewString(ctx, instName.c_str()));
+        JS_SetPropertyStr(ctx, o, "count",    JS_NewUint32(ctx, dropCnt));
+        JS_SetPropertyStr(ctx, o, "x",        JS_NewFloat64(ctx, double(pos.x)));
+        JS_SetPropertyStr(ctx, o, "y",        JS_NewFloat64(ctx, double(pos.y)));
+        JS_SetPropertyStr(ctx, o, "z",        JS_NewFloat64(ctx, double(pos.z)));
+        return o;
+        });
+      } else {
+      player->dropItem(it->clsId(),itemCount);
+      }
     }
   adjustScroll();
   }

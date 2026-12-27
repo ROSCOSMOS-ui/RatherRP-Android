@@ -5,6 +5,8 @@
 #include "game/gamescript.h"
 #include "game/globaleffects.h"
 #include "gothic.h"
+#include "game/inventory.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -378,6 +380,39 @@ JSValue teleport(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv)
   }
 
 // --- items
+JSValue listInventory(JSContext* ctx, JSValueConst obj, int, JSValueConst*) {
+  JSValue arr = JS_NewArray(ctx);
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr)
+    return arr;
+  uint32_t n = 0;
+  for(auto it = npc->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+    const Item& itm = *it;
+    JSValue o = JS_NewObject(ctx);
+    JS_SetPropertyStr(ctx,o,"instance",JS_NewString(ctx,game::instanceName(npc->world(),itm.clsId()).c_str()));
+    JS_SetPropertyStr(ctx,o,"count",   JS_NewInt64(ctx,int64_t(it.count())));
+    JS_SetPropertyStr(ctx,o,"equipped",JS_NewBool(ctx,itm.isEquipped()));
+    JS_SetPropertyUint32(ctx,arr,n++,o);
+    }
+  return arr;
+  }
+
+JSValue dropItem(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr || argc<1)
+    return JS_FALSE;
+  const size_t id = game::findInstance(npc->world(),js::str(ctx,argv[0]));
+  if(id==size_t(-1))
+    return JS_FALSE;
+  int64_t n = 1;
+  if(argc>1)
+    JS_ToInt64(ctx,&n,argv[1]);
+  if(n<=0)
+    return JS_FALSE;
+  npc->dropItem(id,size_t(n));
+  return JS_TRUE;
+  }
+
 JSValue addItem(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
   Npc* npc = self(ctx,obj);
   if(npc==nullptr || argc<1)
@@ -592,6 +627,8 @@ void game::installNpc(JSContext* ctx) {
   js::fn(ctx,proto,"setAiVar",  setAiVar,2);
   js::fn(ctx,proto,"itemCount", itemCount,1);
   js::fn(ctx,proto,"hasItem",   hasItem,1);
+  js::fn(ctx,proto,"inventory", listInventory,0);
+  js::fn(ctx,proto,"dropItem",  dropItem,2);
 
   JSValue global = JS_GetGlobalObject(ctx);
   JS_DefinePropertyValueStr(ctx,global,HiddenProto,proto,0);

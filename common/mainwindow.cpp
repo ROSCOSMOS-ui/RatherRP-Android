@@ -1325,6 +1325,7 @@ uint64_t MainWindow::tick() {
     if(w->script().dmaTakeInventoryClose() && inventory.isActive())
       inventory.close();
     }
+  modMenu.setHudVisible(!inventory.isActive() && !dialogs.isActive() && !document.isActive() && !chapter.isActive() && !rootMenu.isActive());
   modMenu.refresh();
 #ifdef OPENGOTHIC_TOUCH_UI
   {

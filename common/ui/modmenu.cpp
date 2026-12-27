@@ -140,7 +140,7 @@ void ModMenu::toggle() {
   }
 
 void ModMenu::openChat() {
-  if(active || !Gothic::inst().isInGame())
+  if(active || !sHudVisible || !Gothic::inst().isInGame())
     return;
 #ifdef __ANDROID__
   RatherBridge::openChat();
@@ -279,7 +279,6 @@ void ModMenu::paintEvent(PaintEvent& e) {
   if(active) {
     backend.setScale(unit());
     backend.newFrame(w(),h());
-  drawRatherNametags(float(w()), float(h()));
     const bool keep = panel.draw(float(w()),float(h()));
 
     Painter p(e);
@@ -292,9 +291,10 @@ void ModMenu::paintEvent(PaintEvent& e) {
     return;
     }
 
-  if(Gothic::inst().isInGame() && !Gothic::inst().isPause()) {
+  if(Gothic::inst().isInGame() && !Gothic::inst().isPause() && sHudVisible) {
     backend.setScale(unit());
     backend.newFrame(w(),h());
+    drawRatherNametags(float(w()), float(h()));
     drawChatHud();
 
     Painter p(e);
