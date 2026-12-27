@@ -91,6 +91,12 @@ JSValue ratherServer(JSContext* ctx, JSValueConst, int, JSValueConst*) {
   return JS_NewString(ctx, s.c_str());
   }
 
+JSValue copyToClipboard(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  if(argc>0)
+    RatherBridge::copyToClipboard(js::str(ctx, argv[0]));
+  return JS_UNDEFINED;
+  }
+
 JSValue chatPush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   if(argc>0)
     ModMenu::pushChat(js::join(ctx,argc,argv));
@@ -424,6 +430,7 @@ void game::installUi(JSContext* ctx) {
   js::fn(ctx,ui,"ratherNick", ratherNick,0);
   js::fn(ctx,ui,"ratherServer",ratherServer,0);
   js::fn(ctx,ui,"showDialog", showDialog,1);
+  js::fn(ctx,ui,"copyToClipboard", copyToClipboard,1);
   js::fn(ctx,ui,"setNametags", setNametags, 1);
   js::fn(ctx,ui,"tab",        tab,2);
   js::fn(ctx,ui,"removeTab",  removeTab,1);

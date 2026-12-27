@@ -550,6 +550,7 @@ public final class LauncherActivity extends Activity {
         writeIniIntToFile(iniFile(), section, key, val);
         if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
             writeIniIntToFile(iniFile(), "MOBILE", "version", 12);
+            writeIniIntToFile(iniFile(), "MOBILE", "background", 1);
         }
         File cur = WorkDir.current(this);
         File primary = iniFile().getParentFile();

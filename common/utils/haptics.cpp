@@ -10,6 +10,8 @@ std::vector<std::string> pendingDialogs;
 bool                     pendingReconnect = false;
 int                      pendingChatScroll = 0;
 int                      liveChatSize = 0;
+bool                     pendingOriginalOptions = false;
+std::vector<std::pair<std::string,int>> pendingSettings;
 }
 
 std::vector<std::string> RatherBridge::drainChat() {
@@ -29,6 +31,20 @@ int RatherBridge::consumeChatScroll() {
 int RatherBridge::getLiveChatSize() {
   std::lock_guard<std::mutex> lock(bridgeMtx);
   return liveChatSize;
+  }
+
+bool RatherBridge::consumeOpenOriginalOptions() {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  const bool out = pendingOriginalOptions;
+  pendingOriginalOptions = false;
+  return out;
+  }
+
+std::vector<std::pair<std::string,int>> RatherBridge::drainSettingUpdates() {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  std::vector<std::pair<std::string,int>> out;
+  out.swap(pendingSettings);
+  return out;
   }
 
 bool RatherBridge::consumeReconnect() {
@@ -59,6 +75,7 @@ jmethodID showDialogM  = nullptr;
 jmethodID showPauseM   = nullptr;
 jmethodID getNickM     = nullptr;
 jmethodID getServerM   = nullptr;
+jmethodID copyClipM    = nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -98,6 +115,24 @@ Java_org_opengothic_app_RatherBridge_nativeOnChatSizeChanged(JNIEnv*, jclass, ji
   }
 
 extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeOnOpenOriginalOptions(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  pendingOriginalOptions = true;
+  }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeSetMobileSetting(JNIEnv* env, jclass, jstring jkey, jint val) {
+  if(jkey==nullptr)
+    return;
+  const char* utf = env->GetStringUTFChars(jkey, nullptr);
+  if(utf!=nullptr) {
+    std::lock_guard<std::mutex> lock(bridgeMtx);
+    pendingSettings.emplace_back(utf, int(val));
+    env->ReleaseStringUTFChars(jkey, utf);
+    }
+  }
+
+extern "C" JNIEXPORT void JNICALL
 Java_org_opengothic_app_RatherBridge_nativeOnReconnect(JNIEnv*, jclass) {
   std::lock_guard<std::mutex> lock(bridgeMtx);
   pendingReconnect = true;
@@ -127,6 +162,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void*) {
     showPauseM  = env->GetStaticMethodID(bridgeCls,"showPauseMenu","()V");
     getNickM    = env->GetStaticMethodID(bridgeCls,"getSavedNick","()Ljava/lang/String;");
     getServerM  = env->GetStaticMethodID(bridgeCls,"getSavedServer","()Ljava/lang/String;");
+    copyClipM   = env->GetStaticMethodID(bridgeCls,"copyToClipboard","(Ljava/lang/String;)V");
     env->DeleteLocalRef(bcls);
     }
   if(env->ExceptionCheck())
@@ -210,6 +246,25 @@ void RatherBridge::showDialog(const std::string& json) {
     vm->DetachCurrentThread();
   }
 
+void RatherBridge::copyToClipboard(const std::string& text) {
+  if(vm==nullptr || bridgeCls==nullptr || copyClipM==nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
+      return;
+    attached = true;
+    }
+  jstring jt = env->NewStringUTF(text.c_str());
+  env->CallStaticVoidMethod(bridgeCls,copyClipM,jt);
+  env->DeleteLocalRef(jt);
+  if(env->ExceptionCheck())
+    env->ExceptionClear();
+  if(attached)
+    vm->DetachCurrentThread();
+  }
+
 void RatherBridge::showPauseMenu() {
   if(vm==nullptr || bridgeCls==nullptr || showPauseM==nullptr)
     return;
@@ -267,6 +322,7 @@ void RatherBridge::openChat() {}
 void RatherBridge::showKick(const std::string&, const std::string&) {}
 void RatherBridge::showDialog(const std::string&) {}
 void RatherBridge::showPauseMenu() {}
+void RatherBridge::copyToClipboard(const std::string&) {}
 std::string RatherBridge::getNick() { return ""; }
 std::string RatherBridge::getServer() { return ""; }
 #endif

@@ -5,6 +5,7 @@
 #include <map>
 
 #include "game/gametime.h"
+#include "game/gamescript.h"
 #include "gothic.h"
 #include "world/objects/item.h"
 #include "world/objects/interactive.h"
@@ -305,6 +306,38 @@ JSValue setMobStateAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 }
 
 /// world: the name of the world, the time, the way points
+JSValue knownInfos(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+  JSValue arr = JS_NewArray(ctx);
+  auto* w = Gothic::inst().world();
+  if(w==nullptr)
+    return arr;
+  const auto list = w->script().knownDialogInfos();
+  uint32_t idx = 0;
+  for(const auto& item : list)
+    JS_SetPropertyUint32(ctx, arr, idx++, JS_NewString(ctx, item.c_str()));
+  return arr;
+  }
+
+JSValue setKnownInfos(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* w = Gothic::inst().world();
+  if(w==nullptr || argc<1 || !JS_IsArray(argv[0]))
+    return JS_FALSE;
+  JSValue lenV = JS_GetPropertyStr(ctx, argv[0], "length");
+  uint32_t len = 0;
+  JS_ToUint32(ctx, &len, lenV);
+  JS_FreeValue(ctx, lenV);
+  std::vector<std::string> entries;
+  entries.reserve(std::min<uint32_t>(len, 8192u));
+  for(uint32_t i=0; i<len && i<8192u; ++i) {
+    JSValue el = JS_GetPropertyUint32(ctx, argv[0], i);
+    if(JS_IsString(el))
+      entries.push_back(js::str(ctx, el));
+    JS_FreeValue(ctx, el);
+    }
+  w->script().restoreKnownDialogInfos(entries);
+  return JS_TRUE;
+  }
+
 void game::installWorld(JSContext* ctx) {
   JSValue global = JS_GetGlobalObject(ctx);
   JSValue world  = JS_NewObject(ctx);
@@ -321,6 +354,8 @@ void game::installWorld(JSContext* ctx) {
   js::fn(ctx,world,"setChestUnlocked", setChestUnlocked,4);
   js::fn(ctx,world,"closeChest",       closeChest,0);
   js::fn(ctx,world,"setMobStateAt",    setMobStateAt,5);
+  js::fn(ctx,world,"knownInfos",       knownInfos,0);
+  js::fn(ctx,world,"setKnownInfos",    setKnownInfos,1);
   JS_SetPropertyStr(ctx,global,"world",world);
   JS_FreeValue(ctx,global);
   }

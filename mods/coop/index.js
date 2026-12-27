@@ -1,4 +1,4 @@
-// Rather RP v9 — Клиентский мод (цветной чат, динамическая дистанция, /sit цикл, /slap, /heal, /s наблюдатель, Cormorant Infant)
+// Rather RP v10 — Клиентский мод (цветной чат, динамическая дистанция, /sit цикл, /slap, /heal, /s наблюдатель, Cormorant Infant)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -36,6 +36,7 @@ let isSpectating = false;
 let lastInvMap = new Map();
 let storySymbols = null;
 let lastStoryMap = new Map();
+let knownInfosSet = new Set();
 
 // Учет недавних нативных pickup/drop, чтобы inv_delta не дублировал их в БД
 const recentPickupBudget = new Map(); // instance -> { count, until }
@@ -371,6 +372,24 @@ function pollStoryProgress() {
   }
 }
 
+function pollKnownInfos() {
+  if (typeof world === "undefined" || typeof world.knownInfos !== "function") return;
+  try {
+    const list = world.knownInfos() || [];
+    const newly = [];
+    for (let i = 0; i < list.length; i++) {
+      const k = String(list[i] || "");
+      if (k && !knownInfosSet.has(k)) {
+        knownInfosSet.add(k);
+        newly.push(k);
+      }
+    }
+    if (newly.length > 0) {
+      sendMsg({ t: "known_infos_add", keys: newly });
+    }
+  } catch (_) {}
+}
+
 const TALENT_IDS = {
   "1h": 1, "2h": 2, "bow": 3, "cbow": 4,
   "picklock": 5, "magic_circle": 7, "sneak": 8,
@@ -494,8 +513,8 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("{#8AB8A8}[Rather RP v9] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
-  env.log("info", "CONNECTED v9 nick=" + getNickname());
+  chatPush("{#8AB8A8}[Rather RP v10] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
+  env.log("info", "CONNECTED v10 nick=" + getNickname());
 });
 
 events.on("net:error", (e) => {
@@ -554,6 +573,15 @@ events.on("net:message", (e) => {
           if (Number.isFinite(pr.rot)) player.setRotation(pr.rot);
         }
         applyProfileStats(pr);
+        knownInfosSet.clear();
+        if (Array.isArray(pr.known_infos) && pr.known_infos.length > 0) {
+          for (let i = 0; i < pr.known_infos.length; i++) knownInfosSet.add(String(pr.known_infos[i]));
+          try {
+            if (typeof world !== "undefined" && typeof world.setKnownInfos === "function") {
+              world.setKnownInfos(pr.known_infos);
+            }
+          } catch (_) {}
+        }
       }
       break;
     }
@@ -827,6 +855,12 @@ events.on("net:message", (e) => {
       chatPush(msg.text);
       break;
 
+    case "copy_clipboard":
+      if (typeof ui !== "undefined" && typeof ui.copyToClipboard === "function" && msg.text) {
+        try { ui.copyToClipboard(String(msg.text)); } catch (_) {}
+      }
+      break;
+
     case "kick":
       if (typeof ui !== "undefined" && typeof ui.kick === "function") {
         ui.kick(msg.reason || "Вы были отключены от сервера.");
@@ -1025,6 +1059,7 @@ events.on("tick", ({ dt, time }) => {
   if (invSyncedOnce && time - lastStoryPoll >= STORY_POLL_MS) {
     lastStoryPoll = time;
     pollStoryProgress();
+    pollKnownInfos();
   }
 
   if (time - lastNpcSent >= NPC_SEND_MS) {

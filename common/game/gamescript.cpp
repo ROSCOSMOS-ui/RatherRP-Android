@@ -4172,6 +4172,30 @@ void GameScript::setNpcInfoKnown(const zenkit::INpc& npc, const zenkit::IInfo& i
   dlgKnownInfos.insert(id);
   }
 
+std::vector<std::string> GameScript::knownDialogInfos() {
+  std::vector<std::string> out;
+  out.reserve(dlgKnownInfos.size());
+  for(const auto& entry : dlgKnownInfos) {
+    auto* nSym = vm.find_symbol_by_index(uint32_t(entry.first));
+    auto* iSym = vm.find_symbol_by_index(uint32_t(entry.second));
+    if(nSym!=nullptr && iSym!=nullptr)
+      out.push_back(nSym->name() + ":" + iSym->name());
+    }
+  return out;
+  }
+
+void GameScript::restoreKnownDialogInfos(const std::vector<std::string>& entries) {
+  for(const auto& e : entries) {
+    const size_t sep = e.find(':');
+    if(sep==std::string::npos || sep==0 || sep+1>=e.size())
+      continue;
+    auto* nSym = vm.find_symbol_by_name(e.substr(0, sep));
+    auto* iSym = vm.find_symbol_by_name(e.substr(sep + 1));
+    if(nSym!=nullptr && iSym!=nullptr)
+      dlgKnownInfos.insert(std::make_pair(size_t(nSym->index()), size_t(iSym->index())));
+    }
+  }
+
 bool GameScript::setInfoKnown(Npc& npc, std::string_view infoName, bool known) {
   auto* sym = vm.find_symbol_by_name(infoName);
   if(sym==nullptr || !sym->is_instance_of<zenkit::IInfo>())

@@ -6,11 +6,12 @@ const { Types, round } = require("./protocol.js");
 const { Follower } = require("./smooth.js");
 const Visual = require("./visual.js");
 
-const Radius       = 3500;   // characters farther than this from all of the players are not sent
-const Heartbeat    = 800;    // v6.1: keep stationary NPCs synced smoothly without stale release
-const MoveEpsilon  = 2;      // units
+const Radius       = 4500;   // v10: matches STREAM_RADIUS to prevent boundary flicker
+const ReleaseRadius = 5200;  // v10: hysteresis prevents puppet/AI tug-of-war
+const Heartbeat    = 600;    // v10: steady heartbeat prevents stale release
+const MoveEpsilon  = 8;      // v10: ignore idle micro-jitter
 const TurnEpsilon  = 4;      // degrees
-const StaleAfter   = 15000;  // v6.1: prevent premature puppet release & local AI teleporting
+const StaleAfter   = 25000;  // v10: prevent premature puppet release & local AI walking back
 const TalkGrace    = 3000;   // ms a character is left to its own game after a talk of the player with it
 const AskAgain     = 5000;   // ms before a character that has not come is asked for again
 const ModsRange    = 0x80000000;
@@ -261,10 +262,16 @@ class ClientSync {
                 npc.setUnconscious(p.unc === 1);
                 p.uncApplied = p.unc;
             }
-            // v6.1: плавная интерполяция без резких телепортов (tau=85, jumpAt=1500)
-            if (!npc.dead && p.follow.step(dt, 85, 1500)) {
-                npc.setPosition(p.follow.x, p.follow.y, p.follow.z);
-                npc.setRotation(p.follow.a);
+            // v10: плавная интерполяция + мёртвая зона 6 ед., чтобы стоячие НПС не дёргались и не отъезжали
+            if (!npc.dead && p.follow.step(dt, 75, 900)) {
+                const dx = p.follow.x - npc.x;
+                const dy = p.follow.y - npc.y;
+                const dz = p.follow.z - npc.z;
+                const da = Math.abs(((p.follow.a - npc.rotation + 540) % 360) - 180);
+                if (dx * dx + dy * dy + dz * dz > 36 || da > 3) {
+                    npc.setPosition(p.follow.x, p.follow.y, p.follow.z);
+                    npc.setRotation(p.follow.a);
+                }
             }
             const damage = npc.takeDamage();
             if (damage > 0)

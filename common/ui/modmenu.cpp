@@ -197,6 +197,15 @@ void ModMenu::refresh() {
     }
   if(const int sc = RatherBridge::consumeChatScroll(); sc!=0)
     scrollChat(sc);
+  {
+    auto updates = RatherBridge::drainSettingUpdates();
+    if(!updates.empty()) {
+      for(const auto& kv : updates)
+        Gothic::settingsSetI("MOBILE", kv.first, kv.second);
+      Gothic::settingsSetI("MOBILE", "version", 12);
+      Gothic::flushSettings();
+      }
+  }
   if(RatherBridge::consumeReconnect()) {
     Scripting::ModHost::inst().emit("rather:reconnect", [](JSContext*) {
       return JS_UNDEFINED;

@@ -436,8 +436,8 @@ AndroidInput::Preferences AndroidInput::readPreferences() {
     ret.rain = std::clamp(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingRain]),0,3);
   if(Gothic::settingsGetI(Section,"version")>=11)
     ret.wetGround = std::clamp(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingWetGround]),0,2);
-  if(Gothic::settingsGetI(Section,"version")>=12)
-    ret.background = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingBackground])!=0 ? 1 : 0;
+  // Rather RP v10: always keep game alive in background so minimizing never kills the session
+  ret.background = 1;
   return ret;
   }
 
@@ -703,7 +703,7 @@ void AndroidInput::Controller::applyPreferences() {
   controls.setLanguage(Gothic::settingsGetI(Section,"uiLanguage"));
 #ifdef __ANDROID__
   // off: the window going away (home, another application) ends the game, it is not left running and heating the phone
-  AndroidApi::setKeepInBackground(pref.background!=0);
+  AndroidApi::setKeepInBackground(true);
 #endif
   }
 

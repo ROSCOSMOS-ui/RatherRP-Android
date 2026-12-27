@@ -1335,6 +1335,13 @@ uint64_t MainWindow::tick() {
     }
   modMenu.setHudVisible(!inventory.isActive() && !dialogs.isActive() && !document.isActive() && !chapter.isActive() && !rootMenu.isActive());
   modMenu.refresh();
+#ifdef __ANDROID__
+  if(RatherBridge::consumeOpenOriginalOptions() && !rootMenu.isActive()) {
+    rootMenu.setMenu("MENU_OPTIONS", KeyCodec::Escape);
+    if(auto pl = Gothic::inst().player())
+      rootMenu.setPlayer(*pl);
+    }
+#endif
 #ifdef OPENGOTHIC_TOUCH_UI
   {
     // a field of text of the menu of the mods gets the keyboard of the screen when it gets the focus

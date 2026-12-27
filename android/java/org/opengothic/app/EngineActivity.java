@@ -6,6 +6,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.WindowManager;
@@ -51,8 +52,23 @@ abstract class EngineActivity extends NativeActivity {
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
+        // When the in-window Rather RP chat bar is open, let Java handle touches (scroll arrows, input, send) without freezing rendering.
+        if (RatherBridge.isChatOverlayOpen())
+            return super.dispatchTouchEvent(event);
         // The native input queue receives touches first. What it did not handle must not turn into Java clicks.
         return true;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (RatherBridge.isChatOverlayOpen()) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                RatherBridge.closeChatOverlay(this);
+                return true;
+            }
+            return super.dispatchKeyEvent(event);
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     // ---- what the system does to the activity: files/lifecycle.txt
