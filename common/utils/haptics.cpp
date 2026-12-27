@@ -7,12 +7,20 @@ namespace {
 std::mutex               bridgeMtx;
 std::vector<std::string> pendingChat;
 std::vector<std::string> pendingDialogs;
+bool                     pendingReconnect = false;
 }
 
 std::vector<std::string> RatherBridge::drainChat() {
   std::lock_guard<std::mutex> lock(bridgeMtx);
   std::vector<std::string> out;
   out.swap(pendingChat);
+  return out;
+  }
+
+bool RatherBridge::consumeReconnect() {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  const bool out = pendingReconnect;
+  pendingReconnect = false;
   return out;
   }
 
@@ -34,6 +42,9 @@ jclass    bridgeCls    = nullptr;
 jmethodID openChatM    = nullptr;
 jmethodID showKickM    = nullptr;
 jmethodID showDialogM  = nullptr;
+jmethodID showPauseM   = nullptr;
+jmethodID getNickM     = nullptr;
+jmethodID getServerM   = nullptr;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -60,6 +71,12 @@ Java_org_opengothic_app_RatherBridge_nativeOnDialogResult(JNIEnv* env, jclass, j
     }
   }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeOnReconnect(JNIEnv*, jclass) {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  pendingReconnect = true;
+  }
+
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void*) {
   vm = jvm;
   JNIEnv* env = nullptr;
@@ -81,6 +98,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void*) {
     openChatM   = env->GetStaticMethodID(bridgeCls,"openChatInput","()V");
     showKickM   = env->GetStaticMethodID(bridgeCls,"showKickDialog","(Ljava/lang/String;Ljava/lang/String;)V");
     showDialogM = env->GetStaticMethodID(bridgeCls,"showDialog","(Ljava/lang/String;)V");
+    showPauseM  = env->GetStaticMethodID(bridgeCls,"showPauseMenu","()V");
+    getNickM    = env->GetStaticMethodID(bridgeCls,"getSavedNick","()Ljava/lang/String;");
+    getServerM  = env->GetStaticMethodID(bridgeCls,"getSavedServer","()Ljava/lang/String;");
     env->DeleteLocalRef(bcls);
     }
   if(env->ExceptionCheck())
@@ -163,9 +183,64 @@ void RatherBridge::showDialog(const std::string& json) {
   if(attached)
     vm->DetachCurrentThread();
   }
+
+void RatherBridge::showPauseMenu() {
+  if(vm==nullptr || bridgeCls==nullptr || showPauseM==nullptr)
+    return;
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
+      return;
+    attached = true;
+    }
+  env->CallStaticVoidMethod(bridgeCls,showPauseM);
+  if(env->ExceptionCheck())
+    env->ExceptionClear();
+  if(attached)
+    vm->DetachCurrentThread();
+  }
+
+static std::string callStaticString(jmethodID mid) {
+  if(vm==nullptr || bridgeCls==nullptr || mid==nullptr)
+    return "";
+  JNIEnv* env = nullptr;
+  bool attached = false;
+  if(vm->GetEnv(reinterpret_cast<void**>(&env),JNI_VERSION_1_6)!=JNI_OK) {
+    if(vm->AttachCurrentThread(&env,nullptr)!=JNI_OK)
+      return "";
+    attached = true;
+    }
+  std::string out;
+  jstring jstr = static_cast<jstring>(env->CallStaticObjectMethod(bridgeCls,mid));
+  if(env->ExceptionCheck()) {
+    env->ExceptionClear();
+    } else if(jstr!=nullptr) {
+    const char* utf = env->GetStringUTFChars(jstr,nullptr);
+    if(utf!=nullptr) {
+      out.assign(utf);
+      env->ReleaseStringUTFChars(jstr,utf);
+      }
+    env->DeleteLocalRef(jstr);
+    }
+  if(attached)
+    vm->DetachCurrentThread();
+  return out;
+  }
+
+std::string RatherBridge::getNick() {
+  return callStaticString(getNickM);
+  }
+
+std::string RatherBridge::getServer() {
+  return callStaticString(getServerM);
+  }
 #else
 void Haptics::vibrate(int, int) {}
 void RatherBridge::openChat() {}
 void RatherBridge::showKick(const std::string&, const std::string&) {}
 void RatherBridge::showDialog(const std::string&) {}
+void RatherBridge::showPauseMenu() {}
+std::string RatherBridge::getNick() { return ""; }
+std::string RatherBridge::getServer() { return ""; }
 #endif

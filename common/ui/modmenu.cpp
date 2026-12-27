@@ -172,6 +172,11 @@ void ModMenu::refresh() {
       return JS_NewString(ctx, res.c_str());
       });
     }
+  if(RatherBridge::consumeReconnect()) {
+    Scripting::ModHost::inst().emit("rather:reconnect", [](JSContext*) {
+      return JS_UNDEFINED;
+      });
+    }
   const bool showHud = Gothic::inst().isInGame();
   const bool need    = active || chatOpen || showHud;
   if(isVisible()!=need)

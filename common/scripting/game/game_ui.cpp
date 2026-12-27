@@ -81,6 +81,16 @@ JSValue kick(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   return JS_UNDEFINED;
   }
 
+JSValue ratherNick(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+  const std::string n = RatherBridge::getNick();
+  return JS_NewString(ctx, n.c_str());
+  }
+
+JSValue ratherServer(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+  const std::string s = RatherBridge::getServer();
+  return JS_NewString(ctx, s.c_str());
+  }
+
 JSValue chatPush(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   if(argc>0)
     ModMenu::pushChat(js::join(ctx,argc,argv));
@@ -411,6 +421,8 @@ void game::installUi(JSContext* ctx) {
 
   js::fn(ctx,ui,"chatPush",   chatPush,1);
   js::fn(ctx,ui,"kick",       kick,2);
+  js::fn(ctx,ui,"ratherNick", ratherNick,0);
+  js::fn(ctx,ui,"ratherServer",ratherServer,0);
   js::fn(ctx,ui,"showDialog", showDialog,1);
   js::fn(ctx,ui,"setNametags", setNametags, 1);
   js::fn(ctx,ui,"tab",        tab,2);

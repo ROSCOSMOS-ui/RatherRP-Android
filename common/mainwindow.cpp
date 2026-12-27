@@ -762,8 +762,16 @@ void MainWindow::keyUpEvent(KeyEvent &event) {
     }
 
   std::string_view menuEv;
-  if(act==KeyCodec::Escape)
+  if(act==KeyCodec::Escape) {
+#ifdef __ANDROID__
+    if(Gothic::inst().isInGame()) {
+      RatherBridge::showPauseMenu();
+      clearInput();
+      return;
+      }
+#endif
     menuEv = Gothic::inst().menuMain();
+    }
   else if(act==KeyCodec::Log)
     menuEv = "MENU_LOG";
   else if(act==KeyCodec::Status)

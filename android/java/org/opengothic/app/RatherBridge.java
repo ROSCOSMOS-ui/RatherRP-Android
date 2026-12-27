@@ -3,6 +3,16 @@ package org.opengothic.app;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.SharedPreferences;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -32,6 +42,10 @@ public final class RatherBridge {
     private static volatile boolean chatDialogOpen = false;
     private static volatile boolean kickDialogOpen = false;
     private static volatile boolean customDialogOpen = false;
+    private static volatile boolean pauseDialogOpen = false;
+    private static volatile String launchNick = "";
+    private static volatile String launchServer = "";
+    private static volatile String launchIniPath = "";
 
     private static final int COL_BG       = 0xF011181C;
     private static final int COL_CARD     = 0xFF172126;
@@ -48,10 +62,55 @@ public final class RatherBridge {
         chatDialogOpen = false;
         kickDialogOpen = false;
         customDialogOpen = false;
+        pauseDialogOpen = false;
+        launchNick = "";
+        launchServer = "";
+        launchIniPath = "";
+        if (activity != null && activity.getIntent() != null) {
+            String n = activity.getIntent().getStringExtra("rather_nick");
+            String s = activity.getIntent().getStringExtra("rather_server");
+            String p = activity.getIntent().getStringExtra("rather_ini_path");
+            if (n != null && !n.trim().isEmpty()) launchNick = n.trim();
+            if (s != null && !s.trim().isEmpty()) launchServer = s.trim();
+            if (p != null && !p.trim().isEmpty()) launchIniPath = p.trim();
+        }
+        if (activity != null && (launchNick.isEmpty() || launchServer.isEmpty() || launchIniPath.isEmpty())) {
+            try {
+                File f = new File(activity.getFilesDir(), "rather_launch.json");
+                if (f.isFile()) {
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                        String line;
+                        while ((line = r.readLine()) != null) sb.append(line);
+                    }
+                    JSONObject j = new JSONObject(sb.toString());
+                    if (launchNick.isEmpty()) launchNick = j.optString("nick", "").trim();
+                    if (launchServer.isEmpty()) launchServer = j.optString("server", "").trim();
+                    if (launchIniPath.isEmpty()) launchIniPath = j.optString("ini", "").trim();
+                }
+            } catch (Exception ignored) {}
+        }
     }
 
     private static native void nativeOnChatSend(String text);
     private static native void nativeOnDialogResult(String jsonResult);
+    private static native void nativeOnReconnect();
+
+    public static String getSavedNick() {
+        if (launchNick != null && !launchNick.isEmpty()) return launchNick;
+        Activity act = activityRef.get();
+        if (act == null) return "";
+        SharedPreferences prefs = act.getSharedPreferences(SteamBridge.PREFS, Context.MODE_PRIVATE);
+        return prefs.getString("rather_nick", "");
+    }
+
+    public static String getSavedServer() {
+        if (launchServer != null && !launchServer.isEmpty()) return launchServer;
+        Activity act = activityRef.get();
+        if (act == null) return "";
+        SharedPreferences prefs = act.getSharedPreferences(SteamBridge.PREFS, Context.MODE_PRIVATE);
+        return prefs.getString("rather_server", "");
+    }
 
     private static int dp(Context c, int v) {
         return Math.round(v * c.getResources().getDisplayMetrics().density);
@@ -448,11 +507,221 @@ public final class RatherBridge {
                 dlg.dismiss();
                 kickDialogOpen = false;
                 SystemUi.hideBars(act);
+                nativeOnReconnect();
             });
             exit.setOnClickListener(v -> {
                 dlg.dismiss();
                 kickDialogOpen = false;
                 act.finish();
+            });
+            if (dlg.getWindow() != null)
+                dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dlg.show();
+        });
+    }
+
+    private static File activeIniFile(Activity act) {
+        if (launchIniPath != null && !launchIniPath.isEmpty()) {
+            return new File(launchIniPath);
+        }
+        File dir = WorkDir.current(act);
+        if (dir == null) dir = act.getFilesDir();
+        return new File(dir, "Gothic.ini");
+    }
+
+    private static int readMobileIni(Activity act, String key, int def) {
+        File f = activeIniFile(act);
+        if (!f.exists()) return def;
+        boolean inSec = false;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String t = line.trim();
+                if (t.startsWith("[") && t.endsWith("]")) {
+                    inSec = t.equalsIgnoreCase("[MOBILE]");
+                } else if (inSec) {
+                    int eq = t.indexOf('=');
+                    if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                        try { return Integer.parseInt(t.substring(eq + 1).trim()); } catch (NumberFormatException ignored) {}
+                    }
+                }
+            }
+        } catch (IOException ignored) {}
+        return def;
+    }
+
+    private static void writeMobileIni(Activity act, String key, int val) {
+        writeIniKeyToFile(activeIniFile(act), "MOBILE", key, val);
+        if (!"version".equalsIgnoreCase(key)) {
+            writeIniKeyToFile(activeIniFile(act), "MOBILE", "version", 12);
+        }
+    }
+
+    private static void writeIniKeyToFile(File f, String section, String key, int val) {
+        List<String> lines = new ArrayList<>();
+        if (f.exists()) {
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) lines.add(line);
+            } catch (IOException ignored) {}
+        }
+        String targetSec = "[" + section + "]";
+        int secIdx = -1;
+        boolean inSec = false;
+        boolean updated = false;
+        for (int i = 0; i < lines.size(); ++i) {
+            String t = lines.get(i).trim();
+            if (t.startsWith("[") && t.endsWith("]")) {
+                if (t.equalsIgnoreCase(targetSec)) {
+                    inSec = true;
+                    secIdx = i;
+                } else {
+                    if (inSec && !updated) {
+                        lines.add(i, key + "=" + val);
+                        updated = true;
+                        break;
+                    }
+                    inSec = false;
+                }
+            } else if (inSec) {
+                int eq = t.indexOf('=');
+                if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                    lines.set(i, key + "=" + val);
+                    updated = true;
+                    break;
+                }
+            }
+        }
+        if (!updated) {
+            if (secIdx >= 0) {
+                lines.add(secIdx + 1, key + "=" + val);
+            } else {
+                if (!lines.isEmpty()) lines.add("");
+                lines.add(targetSec);
+                lines.add(key + "=" + val);
+            }
+        }
+        try {
+            File p = f.getParentFile();
+            if (p != null && !p.exists()) p.mkdirs();
+            StringBuilder sb = new StringBuilder();
+            for (String l : lines) sb.append(l).append("\n");
+            try (FileOutputStream out = new FileOutputStream(f)) {
+                out.write(sb.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException ignored) {}
+    }
+
+    private static void showInGameSettings(final Activity act) {
+        final int res  = readMobileIni(act, "resolution", 100);
+        final int sh   = readMobileIni(act, "shadows", 1);
+        final int fps  = readMobileIni(act, "fps", 60);
+        final int btn  = readMobileIni(act, "buttons", 120);
+        final int opa  = readMobileIni(act, "opacity", 100);
+        final int sens = readMobileIni(act, "sensitivity", 100);
+        final int vib  = readMobileIni(act, "vibration", 1);
+        final String[] shNames = {"Выкл", "Низкие", "Средние", "Высокие"};
+        final String[] items = {
+            "3D-разрешение: " + res + "%",
+            "Тени: " + shNames[Math.max(0, Math.min(3, sh))],
+            "Лимит FPS: " + (fps <= 0 ? "Без лимита" : String.valueOf(fps)),
+            "Размер кнопок: " + btn + "%",
+            "Прозрачность кнопок: " + opa + "%",
+            "Чувствительность: " + sens + "%",
+            "Вибрация: " + (vib != 0 ? "Вкл" : "Выкл")
+        };
+        new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Настройки Rather (применяются при перезапуске)")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) writeMobileIni(act, "resolution", res == 50 ? 75 : res == 75 ? 100 : 50);
+                    else if (which == 1) writeMobileIni(act, "shadows", (sh + 1) % 4);
+                    else if (which == 2) writeMobileIni(act, "fps", fps == 30 ? 60 : fps == 60 ? 0 : 30);
+                    else if (which == 3) writeMobileIni(act, "buttons", btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 80);
+                    else if (which == 4) writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
+                    else if (which == 5) writeMobileIni(act, "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
+                    else if (which == 6) writeMobileIni(act, "vibration", vib != 0 ? 0 : 1);
+                    showInGameSettings(act);
+                })
+                .setNegativeButton("Назад", (d, w) -> {
+                    pauseDialogOpen = false;
+                    showPauseMenu();
+                })
+                .setOnCancelListener(d -> {
+                    pauseDialogOpen = false;
+                    SystemUi.hideBars(act);
+                })
+                .show();
+    }
+
+    public static void showPauseMenu() {
+        final Activity act = activityRef.get();
+        if (act == null || act.isFinishing() || pauseDialogOpen || kickDialogOpen)
+            return;
+        pauseDialogOpen = true;
+        act.runOnUiThread(() -> {
+            if (act.isFinishing()) {
+                pauseDialogOpen = false;
+                return;
+            }
+            LinearLayout root = new LinearLayout(act);
+            root.setOrientation(LinearLayout.VERTICAL);
+            root.setPadding(dp(act, 22), dp(act, 18), dp(act, 22), dp(act, 18));
+            root.setBackground(box(COL_BG, COL_STROKE, dp(act, 18), dp(act, 1)));
+
+            TextView tvTitle = new TextView(act);
+            tvTitle.setText("Rather RP");
+            tvTitle.setTextSize(19);
+            tvTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+            tvTitle.setTextColor(COL_TEXT);
+            tvTitle.setGravity(Gravity.CENTER_HORIZONTAL);
+            root.addView(tvTitle);
+
+            String nick = getSavedNick();
+            TextView tvSub = new TextView(act);
+            tvSub.setText(nick.isEmpty() ? "Меню паузы" : ("Персонаж: " + nick));
+            tvSub.setTextSize(12.5f);
+            tvSub.setTextColor(COL_MUTED);
+            tvSub.setGravity(Gravity.CENTER_HORIZONTAL);
+            tvSub.setPadding(0, dp(act, 4), 0, dp(act, 14));
+            root.addView(tvSub);
+
+            final AlertDialog dlg = new AlertDialog.Builder(act)
+                    .setView(root)
+                    .setCancelable(true)
+                    .create();
+
+            final Runnable[] actions = {
+                () -> { dlg.dismiss(); },
+                () -> { dlg.dismiss(); showInGameSettings(act); },
+                () -> { dlg.dismiss(); nativeOnReconnect(); },
+                () -> { dlg.dismiss(); act.finish(); }
+            };
+            final String[] labels = {"Продолжить", "Настройки", "Переподключиться", "Выйти в лаунчер"};
+            final int[] fills   = {COL_ACCENT, COL_CARD, 0xFF233238, 0xFF6B3C3A};
+            final int[] strokes = {COL_ACCENT_S, COL_STROKE, 0xFF567275, 0xFF9C5D5A};
+
+            for (int i = 0; i < labels.length; ++i) {
+                final int idx = i;
+                Button b = new Button(act);
+                b.setText(labels[i]);
+                b.setAllCaps(false);
+                b.setTextSize(14.5f);
+                b.setTypeface(i == 0 || i == 3 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                b.setTextColor(COL_TEXT);
+                b.setBackground(rippleBox(fills[i], strokes[i], dp(act, 11), dp(act, 1)));
+                b.setPadding(dp(act, 16), dp(act, 10), dp(act, 16), dp(act, 10));
+                b.setMinHeight(0);
+                b.setMinimumHeight(0);
+                pressAnim(b);
+                b.setOnClickListener(v -> actions[idx].run());
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(0, 0, 0, i == labels.length - 1 ? 0 : dp(act, 8));
+                root.addView(b, lp);
+            }
+
+            dlg.setOnDismissListener(d -> {
+                pauseDialogOpen = false;
+                SystemUi.hideBars(act);
             });
             if (dlg.getWindow() != null)
                 dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);

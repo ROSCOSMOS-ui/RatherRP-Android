@@ -1,4 +1,4 @@
-// Rather RP v7 — Клиентский мод (полная нативная синхронизация предметов, дропа, подбора, статических предметов мира, инвентаря, сюжета, 3D-ников, белого чата)
+// Rather RP v8 — Клиентский мод (полная нативная синхронизация предметов, дропа, подбора, статических предметов мира, инвентаря, сюжета, 3D-ников, белого чата)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -76,16 +76,35 @@ function sendMsg(obj) {
 }
 
 function getServerAddress() {
-  const raw = storage.get("rather_server", storage.get("server_ip", "127.0.0.1:7777"));
+  let nativeSrv = "";
+  try {
+    if (typeof ui !== "undefined" && typeof ui.ratherServer === "function") {
+      nativeSrv = String(ui.ratherServer() || "").trim();
+    }
+  } catch (_) {}
+  const raw = nativeSrv || storage.get("rather_server", storage.get("server_ip", "127.0.0.1:7777"));
   const str = String(raw || "127.0.0.1:7777").trim();
+  if (nativeSrv) {
+    try { storage.set("rather_server", str); } catch (_) {}
+  }
   const idx = str.lastIndexOf(":");
   if (idx > 0) return { host: str.slice(0, idx), port: Number(str.slice(idx + 1)) || 7777 };
   return { host: str, port: 7777 };
 }
 
 function getNickname() {
-  const n = storage.get("rather_nick", storage.get("nick", storage.get("name", "Player")));
-  return String(n || "Player").trim().slice(0, 28) || "Player";
+  let nativeNick = "";
+  try {
+    if (typeof ui !== "undefined" && typeof ui.ratherNick === "function") {
+      nativeNick = String(ui.ratherNick() || "").trim();
+    }
+  } catch (_) {}
+  const n = nativeNick || storage.get("rather_nick", storage.get("nick", storage.get("name", "Player")));
+  const clean = String(n || "Player").trim().slice(0, 28) || "Player";
+  if (nativeNick) {
+    try { storage.set("rather_nick", clean); } catch (_) {}
+  }
+  return clean;
 }
 
 function notePickupBudget(inst, count) {
@@ -394,16 +413,44 @@ function connectToServer() {
   if (peer !== null || connectStarted) return;
   connectStarted = true;
   const { host, port } = getServerAddress();
-  env.log("info", `Подключение к ${host}:${port}...`);
+  env.log("info", `Подключение к ${host}:${port} (nick=${getNickname()})...`);
   peer = net.connect(host, port);
 
   if (connectTimeout) clearTimeout(connectTimeout);
   connectTimeout = setTimeout(() => {
-    if (!connected && typeof ui !== "undefined" && typeof ui.kick === "function") {
-      ui.kick("Сервер Rather RP недоступен или нет подключения к интернету.");
+    if (!connected) {
+      try { if (peer !== null && typeof net.close === "function") net.close(peer); } catch (_) {}
+      peer = null;
+      connectStarted = false;
+      if (typeof ui !== "undefined" && typeof ui.kick === "function") {
+        ui.kick("Нет соединения", "Сервер Rather RP недоступен или нет подключения к интернету.");
+      }
     }
   }, CONNECT_TIMEOUT_MS);
 }
+
+function reconnectNow() {
+  env.log("info", "Переподключение к серверу Rather RP...");
+  if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
+  try { if (peer !== null && typeof net.close === "function") net.close(peer); } catch (_) {}
+  peer = null;
+  connected = false;
+  connectStarted = false;
+  isNpcHost = false;
+  invSyncedOnce = false;
+  spawnedGroundIds.clear();
+  knownTakenItems.clear();
+  knownDeadNpcs.clear();
+  reportedDeadUids.clear();
+  avatars.clear();
+  clientSync.clear();
+  hostSync.reset();
+  connectToServer();
+}
+
+events.on("rather:reconnect", () => {
+  reconnectNow();
+});
 
 events.on("net:connect", (e) => {
   if (e.peer !== peer) return;
@@ -415,17 +462,18 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("Rather RP v7 подключён! Нажмите на чат, чтобы открыть.");
-  env.log("info", "CONNECTED v7 nick=" + getNickname());
+  chatPush("Rather RP v8 подключён! Нажмите на чат, чтобы открыть.");
+  env.log("info", "CONNECTED v8 nick=" + getNickname());
 });
 
 events.on("net:error", (e) => {
   if (e.peer !== peer) return;
   peer = null;
   connected = false;
+  connectStarted = false;
   if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
   if (typeof ui !== "undefined" && typeof ui.kick === "function") {
-    ui.kick("Не удалось подключиться к серверу Rather RP. Проверьте интернет или статус сервера.");
+    ui.kick("Нет соединения", "Не удалось подключиться к серверу Rather RP. Проверьте интернет или статус сервера.");
   }
 });
 
@@ -433,6 +481,7 @@ events.on("net:disconnect", (e) => {
   if (e.peer !== peer) return;
   peer = null;
   connected = false;
+  connectStarted = false;
   isNpcHost = false;
   invSyncedOnce = false;
   spawnedGroundIds.clear();
@@ -441,7 +490,7 @@ events.on("net:disconnect", (e) => {
   clientSync.clear();
   hostSync.reset();
   if (typeof ui !== "undefined" && typeof ui.kick === "function") {
-    ui.kick("Соединение с сервером Rather RP потеряно.");
+    ui.kick("Соединение потеряно", "Соединение с сервером Rather RP потеряно.");
   }
 });
 

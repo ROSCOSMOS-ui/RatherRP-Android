@@ -402,7 +402,7 @@ public final class LauncherActivity extends Activity {
                 .putString("rather_server", srv)
                 .putInt("game", 1)
                 .putLong("started", System.currentTimeMillis())
-                .apply();
+                .commit();
 
         File rootDir = gameRoot();
         if (!isInstallation(rootDir)) {
@@ -425,7 +425,21 @@ public final class LauncherActivity extends Activity {
             GameRoots.writeGameTxt(external, path, "-", workDir);
         } catch (IOException ignored) {}
 
-        startActivity(new Intent(this, GameActivity.class));
+        File activeIni = iniFile();
+        try {
+            File launchJson = new File(getFilesDir(), "rather_launch.json");
+            String payload = "{\"nick\":\"" + jsonEsc(nick) + "\",\"server\":\"" + jsonEsc(srv)
+                    + "\",\"ini\":\"" + jsonEsc(activeIni.getAbsolutePath()) + "\"}\n";
+            try (FileOutputStream out = new FileOutputStream(launchJson)) {
+                out.write(payload.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (IOException ignored) {}
+
+        Intent gameIntent = new Intent(this, GameActivity.class);
+        gameIntent.putExtra("rather_nick", nick);
+        gameIntent.putExtra("rather_server", srv);
+        gameIntent.putExtra("rather_ini_path", activeIni.getAbsolutePath());
+        startActivity(gameIntent);
     }
 
     private static String jsonEsc(String v) {
@@ -506,7 +520,22 @@ public final class LauncherActivity extends Activity {
     }
 
     private void writeIniInt(String section, String key, int val) {
-        File f = iniFile();
+        writeIniIntToFile(iniFile(), section, key, val);
+        if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
+            writeIniIntToFile(iniFile(), "MOBILE", "version", 12);
+        }
+        File cur = WorkDir.current(this);
+        File primary = iniFile().getParentFile();
+        if (cur != null && primary != null && !cur.equals(primary)) {
+            File altIni = new File(cur, "Gothic.ini");
+            writeIniIntToFile(altIni, section, key, val);
+            if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
+                writeIniIntToFile(altIni, "MOBILE", "version", 12);
+            }
+        }
+    }
+
+    private void writeIniIntToFile(File f, String section, String key, int val) {
         List<String> lines = new ArrayList<>();
         if (f.exists()) {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
@@ -587,13 +616,13 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showGraphicsSettings() {
-        final int res  = readIniInt("TOUCH", "resolution", 100);
-        final int sh   = readIniInt("TOUCH", "shadows", 1);
-        final int ssao = readIniInt("TOUCH", "effects", 1);
-        final int fps  = readIniInt("TOUCH", "fps", 60);
-        final int refl = readIniInt("TOUCH", "reflections", 1);
-        final int rain = readIniInt("TOUCH", "rain", 2);
-        final int wet  = readIniInt("TOUCH", "wetground", 2);
+        final int res  = readIniInt("MOBILE", "resolution", 100);
+        final int sh   = readIniInt("MOBILE", "shadows", 1);
+        final int ssao = readIniInt("MOBILE", "effects", 1);
+        final int fps  = readIniInt("MOBILE", "fps", 60);
+        final int refl = readIniInt("MOBILE", "reflections", 1);
+        final int rain = readIniInt("MOBILE", "rain", 2);
+        final int wet  = readIniInt("MOBILE", "wetground", 2);
         final String[] shNames   = {"Выкл", "Низкие", "Средние", "Высокие"};
         final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
         final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
@@ -608,13 +637,13 @@ public final class LauncherActivity extends Activity {
         };
         themedDialog("Настройки графики")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeIniInt("TOUCH", "resolution", res == 50 ? 75 : res == 75 ? 100 : 50);
-                    else if (which == 1) writeIniInt("TOUCH", "shadows", (sh + 1) % 4);
-                    else if (which == 2) writeIniInt("TOUCH", "effects", ssao != 0 ? 0 : 1);
-                    else if (which == 3) writeIniInt("TOUCH", "fps", fps == 30 ? 60 : fps == 60 ? 0 : 30);
-                    else if (which == 4) writeIniInt("TOUCH", "reflections", refl != 0 ? 0 : 1);
-                    else if (which == 5) writeIniInt("TOUCH", "rain", (rain + 1) % 4);
-                    else if (which == 6) writeIniInt("TOUCH", "wetground", (wet + 1) % 3);
+                    if (which == 0) writeIniInt("MOBILE", "resolution", res == 50 ? 75 : res == 75 ? 100 : 50);
+                    else if (which == 1) writeIniInt("MOBILE", "shadows", (sh + 1) % 4);
+                    else if (which == 2) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);
+                    else if (which == 3) writeIniInt("MOBILE", "fps", fps == 30 ? 60 : fps == 60 ? 0 : 30);
+                    else if (which == 4) writeIniInt("MOBILE", "reflections", refl != 0 ? 0 : 1);
+                    else if (which == 5) writeIniInt("MOBILE", "rain", (rain + 1) % 4);
+                    else if (which == 6) writeIniInt("MOBILE", "wetground", (wet + 1) % 3);
                     showGraphicsSettings();
                 })
                 .setNegativeButton("Назад", (d, w) -> showSettingsDialog())
@@ -622,14 +651,14 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showControlsSettings() {
-        final int btn   = readIniInt("TOUCH", "buttons", 120);
-        final int opa   = readIniInt("TOUCH", "opacity", 100);
-        final int sens  = readIniInt("TOUCH", "sensitivity", 100);
-        final int vib   = readIniInt("TOUCH", "vibration", 1);
-        final int gui   = readIniInt("TOUCH", "gui", 100);
-        final int dlg   = readIniInt("TOUCH", "dialogsize", 90);
-        final int strf  = readIniInt("TOUCH", "strafe", 1);
-        final int lock  = readIniInt("TOUCH", "autolock", 0);
+        final int btn   = readIniInt("MOBILE", "buttons", 120);
+        final int opa   = readIniInt("MOBILE", "opacity", 100);
+        final int sens  = readIniInt("MOBILE", "sensitivity", 100);
+        final int vib   = readIniInt("MOBILE", "vibration", 1);
+        final int gui   = readIniInt("MOBILE", "gui", 100);
+        final int dlg   = readIniInt("MOBILE", "dialogsize", 90);
+        final int strf  = readIniInt("MOBILE", "strafe", 1);
+        final int lock  = readIniInt("MOBILE", "autolock", 0);
         final String[] items = {
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
@@ -642,14 +671,14 @@ public final class LauncherActivity extends Activity {
         };
         themedDialog("Управление и интерфейс")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeIniInt("TOUCH", "buttons", btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 80);
-                    else if (which == 1) writeIniInt("TOUCH", "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
-                    else if (which == 2) writeIniInt("TOUCH", "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
-                    else if (which == 3) writeIniInt("TOUCH", "vibration", vib != 0 ? 0 : 1);
-                    else if (which == 4) writeIniInt("TOUCH", "gui", gui < 100 ? 100 : gui < 120 ? 120 : 80);
-                    else if (which == 5) writeIniInt("TOUCH", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : 80);
-                    else if (which == 6) writeIniInt("TOUCH", "strafe", strf != 0 ? 0 : 1);
-                    else if (which == 7) writeIniInt("TOUCH", "autolock", lock != 0 ? 0 : 1);
+                    if (which == 0) writeIniInt("MOBILE", "buttons", btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 80);
+                    else if (which == 1) writeIniInt("MOBILE", "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
+                    else if (which == 2) writeIniInt("MOBILE", "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
+                    else if (which == 3) writeIniInt("MOBILE", "vibration", vib != 0 ? 0 : 1);
+                    else if (which == 4) writeIniInt("MOBILE", "gui", gui < 100 ? 100 : gui < 120 ? 120 : 80);
+                    else if (which == 5) writeIniInt("MOBILE", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : 80);
+                    else if (which == 6) writeIniInt("MOBILE", "strafe", strf != 0 ? 0 : 1);
+                    else if (which == 7) writeIniInt("MOBILE", "autolock", lock != 0 ? 0 : 1);
                     showControlsSettings();
                 })
                 .setNegativeButton("Назад", (d, w) -> showSettingsDialog())
