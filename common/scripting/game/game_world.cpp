@@ -215,7 +215,7 @@ Interactive* findMobsiNear(World& world, const Tempest::Vec3& target, float maxD
 /// world.setChestContents(x, y, z, itemsArray): replace container inventory with [{instance, count}, ...]
 JSValue setChestContents(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   auto* world = Gothic::inst().world();
-  if(world==nullptr || argc<4 || !JS_IsArray(ctx, argv[3]))
+  if(world==nullptr || argc<4 || !JS_IsArray(argv[3]))
     return JS_NewBool(ctx, 0);
   double x = 0, y = 0, z = 0;
   if(JS_ToFloat64(ctx,&x,argv[0])!=0 || JS_ToFloat64(ctx,&y,argv[1])!=0 || JS_ToFloat64(ctx,&z,argv[2])!=0)
