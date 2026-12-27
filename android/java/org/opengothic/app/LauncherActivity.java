@@ -216,7 +216,7 @@ public final class LauncherActivity extends Activity {
         brandTitle.setText("RATHER");
         brandTitle.setTextSize(22);
         brandTitle.setLetterSpacing(0.18f);
-        brandTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        brandTitle.setTypeface(loadFont(true));
         brandTitle.setTextColor(COL_TEXT);
         brand.addView(brandTitle);
 
@@ -270,7 +270,7 @@ public final class LauncherActivity extends Activity {
         nickLabel.setText("ИМЯ ПЕРСОНАЖА");
         nickLabel.setTextSize(10.5f);
         nickLabel.setLetterSpacing(0.14f);
-        nickLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        nickLabel.setTypeface(loadFont(true));
         nickLabel.setTextColor(COL_MUTED);
         card.addView(nickLabel);
 
@@ -352,7 +352,7 @@ public final class LauncherActivity extends Activity {
         playBtn.setTextSize(16);
         playBtn.setLetterSpacing(0.12f);
         playBtn.setTextColor(0xfff4faf7);
-        playBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        playBtn.setTypeface(loadFont(true));
         playBtn.setBackground(btnBg(0xff4e7a6d, 0xff315249, 0xff8cb8aa, 13));
         playBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
         playBtn.setMinHeight(0);
@@ -498,7 +498,7 @@ public final class LauncherActivity extends Activity {
         try {
             return Typeface.createFromAsset(getAssets(), bold ? "fonts/CormorantInfant-Bold.ttf" : "fonts/CormorantInfant-SemiBold.ttf");
         } catch (Exception ignored) {
-            return bold ? loadFont(true) : loadFont(false);
+            return Typeface.create("serif", bold ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
 

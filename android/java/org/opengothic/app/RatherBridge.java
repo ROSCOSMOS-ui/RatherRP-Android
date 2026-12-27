@@ -111,7 +111,7 @@ public final class RatherBridge {
                 return fontRegular;
             }
         } catch (Exception ignored) {
-            return bold ? font(act, true) : Typeface.create("serif", Typeface.NORMAL);
+            return Typeface.create("serif", bold ? Typeface.BOLD : Typeface.NORMAL);
         }
     }
 
@@ -385,7 +385,7 @@ public final class RatherBridge {
                             TextView rt = new TextView(act);
                             rt.setText(itemTitle);
                             rt.setTextSize(14);
-                            rt.setTypeface(Typeface.DEFAULT_BOLD);
+                            rt.setTypeface(font(act, true));
                             rt.setTextColor(COL_TEXT);
                             row.addView(rt);
 
@@ -452,7 +452,7 @@ public final class RatherBridge {
                     btnOk.setText(okText);
                     btnOk.setAllCaps(false);
                     btnOk.setTextColor(0xFFF0F6F4);
-                    btnOk.setTypeface(Typeface.DEFAULT_BOLD);
+                    btnOk.setTypeface(font(act, true));
                     btnOk.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 10), dp(act, 1)));
                     btnOk.setPadding(dp(act, 18), dp(act, 8), dp(act, 18), dp(act, 8));
                     pressAnim(btnOk);
@@ -508,7 +508,7 @@ public final class RatherBridge {
             TextView tvTitle = new TextView(act);
             tvTitle.setText(title == null || title.isEmpty() ? "Нет соединения" : title);
             tvTitle.setTextSize(18);
-            tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            tvTitle.setTypeface(font(act, true));
             tvTitle.setTextColor(COL_TEXT);
             boxLayout.addView(tvTitle);
 
@@ -538,7 +538,7 @@ public final class RatherBridge {
             exit.setText("Выйти в лаунчер");
             exit.setAllCaps(false);
             exit.setTextColor(0xFFF0E8E8);
-            exit.setTypeface(Typeface.DEFAULT_BOLD);
+            exit.setTypeface(font(act, true));
             exit.setBackground(rippleBox(0xFF6B3C3A, 0xFF9C5D5A, dp(act, 10), dp(act, 1)));
             exit.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
             pressAnim(exit);
@@ -760,7 +760,7 @@ public final class RatherBridge {
                 b.setText(labels[i]);
                 b.setAllCaps(false);
                 b.setTextSize(14.5f);
-                b.setTypeface(i == 0 || i == 3 ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                b.setTypeface(font(act, i == 0 || i == 3));
                 b.setTextColor(COL_TEXT);
                 b.setBackground(rippleBox(fills[i], strokes[i], dp(act, 11), dp(act, 1)));
                 b.setPadding(dp(act, 16), dp(act, 10), dp(act, 16), dp(act, 10));
