@@ -12,6 +12,8 @@ namespace {
 
 /// A font with the letters of the languages of the game. The default font of ImGui has no diacritics.
 const char* const FontFiles[] = {
+  "fonts/CormorantInfant-SemiBold.ttf",
+  "fonts/CormorantInfant-Bold.ttf",
   "C:/Windows/Fonts/segoeui.ttf",
   "C:/Windows/Fonts/arial.ttf",
   "/system/fonts/NotoSerif-Regular.ttf",
@@ -161,7 +163,7 @@ void ImGuiBackend::buildFont() {
   ImGuiIO& io = ImGui::GetIO();
   io.Fonts->Clear();
 
-  const float size = std::max(8.f,std::round(16.f*scale));
+  const float size = std::max(8.f,std::round(18.f*scale));
   ImFont* f = nullptr;
   for(const char* file:FontFiles) {
     if(std::FILE* fp = std::fopen(file,"rb")) {

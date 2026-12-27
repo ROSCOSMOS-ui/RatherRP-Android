@@ -95,6 +95,25 @@ public final class RatherBridge {
     private static native void nativeOnChatSend(String text);
     private static native void nativeOnDialogResult(String jsonResult);
     private static native void nativeOnReconnect();
+    private static native void nativeOnChatScroll(int delta);
+    private static native void nativeOnChatSizeChanged(int pct);
+
+    private static Typeface fontRegular = null;
+    private static Typeface fontBold = null;
+
+    private static Typeface font(Context c, boolean bold) {
+        try {
+            if (bold) {
+                if (fontBold == null) fontBold = Typeface.createFromAsset(c.getAssets(), "fonts/CormorantInfant-Bold.ttf");
+                return fontBold;
+            } else {
+                if (fontRegular == null) fontRegular = Typeface.createFromAsset(c.getAssets(), "fonts/CormorantInfant-SemiBold.ttf");
+                return fontRegular;
+            }
+        } catch (Exception ignored) {
+            return bold ? font(act, true) : Typeface.create("serif", Typeface.NORMAL);
+        }
+    }
 
     public static String getSavedNick() {
         if (launchNick != null && !launchNick.isEmpty()) return launchNick;
@@ -153,48 +172,76 @@ public final class RatherBridge {
             LinearLayout root = new LinearLayout(act);
             root.setOrientation(LinearLayout.HORIZONTAL);
             root.setGravity(Gravity.CENTER_VERTICAL);
-            root.setPadding(dp(act, 12), dp(act, 8), dp(act, 10), dp(act, 8));
-            root.setBackground(box(COL_BG, COL_STROKE, dp(act, 16), dp(act, 1)));
+            root.setPadding(dp(act, 10), dp(act, 7), dp(act, 10), dp(act, 7));
+            root.setBackground(box(0xEB0E1519, 0xCC567471, dp(act, 24), dp(act, 1)));
+
+            // Scroll buttons ▲ ▼ for effortless chat history browsing
+            Button upBtn = new Button(act);
+            upBtn.setText("▲");
+            upBtn.setTextSize(12);
+            upBtn.setTextColor(COL_MUTED);
+            upBtn.setBackground(rippleBox(0xAA192429, 0x774A6466, dp(act, 16), dp(act, 1)));
+            upBtn.setPadding(dp(act, 10), dp(act, 6), dp(act, 10), dp(act, 6));
+            upBtn.setMinWidth(0); upBtn.setMinimumWidth(0);
+            upBtn.setMinHeight(0); upBtn.setMinimumHeight(0);
+            pressAnim(upBtn);
+            upBtn.setOnClickListener(v -> nativeOnChatScroll(3));
+            LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-2, -2);
+            upLp.setMargins(0, 0, dp(act, 4), 0);
+            root.addView(upBtn, upLp);
+
+            Button dnBtn = new Button(act);
+            dnBtn.setText("▼");
+            dnBtn.setTextSize(12);
+            dnBtn.setTextColor(COL_MUTED);
+            dnBtn.setBackground(rippleBox(0xAA192429, 0x774A6466, dp(act, 16), dp(act, 1)));
+            dnBtn.setPadding(dp(act, 10), dp(act, 6), dp(act, 10), dp(act, 6));
+            dnBtn.setMinWidth(0); dnBtn.setMinimumWidth(0);
+            dnBtn.setMinHeight(0); dnBtn.setMinimumHeight(0);
+            pressAnim(dnBtn);
+            dnBtn.setOnClickListener(v -> nativeOnChatScroll(-3));
+            LinearLayout.LayoutParams dnLp = new LinearLayout.LayoutParams(-2, -2);
+            dnLp.setMargins(0, 0, dp(act, 8), 0);
+            root.addView(dnBtn, dnLp);
 
             final EditText input = new EditText(act);
             input.setSingleLine(true);
-            input.setHint("Сообщение или /команда...");
-            input.setTextSize(15);
-            input.setTextColor(COL_TEXT);
-            input.setHintTextColor(0xFF6F8483);
+            input.setHint("Написать в чат или /команду...");
+            input.setTextSize(17.5f);
+            input.setTypeface(font(act, false));
+            input.setTextColor(0xFFEEF5F3);
+            input.setHintTextColor(0xFF7B9391);
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
             input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-            input.setBackground(box(0xCC0A0F12, 0x99425B5C, dp(act, 12), dp(act, 1)));
-            input.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
+            input.setBackground(box(0xCC090E11, 0x883F585A, dp(act, 18), dp(act, 1)));
+            input.setPadding(dp(act, 15), dp(act, 8), dp(act, 15), dp(act, 8));
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.f);
             ip.setMargins(0, 0, dp(act, 8), 0);
             root.addView(input, ip);
 
             Button sendBtn = new Button(act);
-            sendBtn.setText("Отпр.");
-            sendBtn.setTextSize(14);
+            sendBtn.setText("➤");
+            sendBtn.setTextSize(15);
             sendBtn.setAllCaps(false);
-            sendBtn.setTextColor(0xFFF0F6F4);
-            sendBtn.setTypeface(Typeface.DEFAULT_BOLD);
-            sendBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 12), dp(act, 1)));
-            sendBtn.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
-            sendBtn.setMinHeight(0);
-            sendBtn.setMinimumHeight(0);
+            sendBtn.setTextColor(0xFFF3F8F6);
+            sendBtn.setTypeface(font(act, true));
+            sendBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 18), dp(act, 1)));
+            sendBtn.setPadding(dp(act, 15), dp(act, 7), dp(act, 15), dp(act, 7));
+            sendBtn.setMinWidth(0); sendBtn.setMinimumWidth(0);
+            sendBtn.setMinHeight(0); sendBtn.setMinimumHeight(0);
             pressAnim(sendBtn);
-            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
             sp.setMargins(0, 0, dp(act, 6), 0);
             root.addView(sendBtn, sp);
 
             Button closeBtn = new Button(act);
             closeBtn.setText("✕");
-            closeBtn.setTextSize(14);
+            closeBtn.setTextSize(13.5f);
             closeBtn.setTextColor(COL_MUTED);
-            closeBtn.setBackground(rippleBox(0xAA1C262B, 0x88445A5E, dp(act, 12), dp(act, 1)));
-            closeBtn.setPadding(dp(act, 12), dp(act, 8), dp(act, 12), dp(act, 8));
-            closeBtn.setMinWidth(0);
-            closeBtn.setMinimumWidth(0);
-            closeBtn.setMinHeight(0);
-            closeBtn.setMinimumHeight(0);
+            closeBtn.setBackground(rippleBox(0xAA192429, 0x774A6466, dp(act, 18), dp(act, 1)));
+            closeBtn.setPadding(dp(act, 12), dp(act, 7), dp(act, 12), dp(act, 7));
+            closeBtn.setMinWidth(0); closeBtn.setMinimumWidth(0);
+            closeBtn.setMinHeight(0); closeBtn.setMinimumHeight(0);
             pressAnim(closeBtn);
             root.addView(closeBtn);
 
@@ -231,10 +278,10 @@ public final class RatherBridge {
             Window win = dlg.getWindow();
             if (win != null) {
                 win.setBackgroundDrawableResource(android.R.color.transparent);
-                win.setDimAmount(0.25f);
+                win.setDimAmount(0.16f);
                 WindowManager.LayoutParams lp = win.getAttributes();
                 lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-                lp.y = dp(act, 10);
+                lp.y = dp(act, 8);
                 lp.width = WindowManager.LayoutParams.MATCH_PARENT;
                 win.setAttributes(lp);
                 win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
@@ -276,7 +323,7 @@ public final class RatherBridge {
                 TextView tvTitle = new TextView(act);
                 tvTitle.setText(title);
                 tvTitle.setTextSize(18);
-                tvTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+                tvTitle.setTypeface(font(act, true));
                 tvTitle.setTextColor(COL_TEXT);
                 root.addView(tvTitle);
 
@@ -620,6 +667,7 @@ public final class RatherBridge {
         final int opa  = readMobileIni(act, "opacity", 100);
         final int sens = readMobileIni(act, "sensitivity", 100);
         final int vib  = readMobileIni(act, "vibration", 1);
+        final int csz  = readMobileIni(act, "chatsize", 100);
         final String[] shNames = {"Выкл", "Низкие", "Средние", "Высокие"};
         final String[] items = {
             "3D-разрешение: " + res + "%",
@@ -628,7 +676,8 @@ public final class RatherBridge {
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
             "Чувствительность: " + sens + "%",
-            "Вибрация: " + (vib != 0 ? "Вкл" : "Выкл")
+            "Вибрация: " + (vib != 0 ? "Вкл" : "Выкл"),
+            "Размер шрифта чата: " + csz + "%"
         };
         new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Настройки Rather (применяются при перезапуске)")
@@ -640,6 +689,11 @@ public final class RatherBridge {
                     else if (which == 4) writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
                     else if (which == 5) writeMobileIni(act, "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
                     else if (which == 6) writeMobileIni(act, "vibration", vib != 0 ? 0 : 1);
+                    else if (which == 7) {
+                        int nextCsz = csz >= 150 ? 70 : (csz < 70 ? 100 : csz + 10);
+                        writeMobileIni(act, "chatsize", nextCsz);
+                        nativeOnChatSizeChanged(nextCsz);
+                    }
                     showInGameSettings(act);
                 })
                 .setNegativeButton("Назад", (d, w) -> {
@@ -671,7 +725,7 @@ public final class RatherBridge {
             TextView tvTitle = new TextView(act);
             tvTitle.setText("Rather RP");
             tvTitle.setTextSize(19);
-            tvTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
+            tvTitle.setTypeface(font(act, true));
             tvTitle.setTextColor(COL_TEXT);
             tvTitle.setGravity(Gravity.CENTER_HORIZONTAL);
             root.addView(tvTitle);

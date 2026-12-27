@@ -8,6 +8,8 @@ std::mutex               bridgeMtx;
 std::vector<std::string> pendingChat;
 std::vector<std::string> pendingDialogs;
 bool                     pendingReconnect = false;
+int                      pendingChatScroll = 0;
+int                      liveChatSize = 0;
 }
 
 std::vector<std::string> RatherBridge::drainChat() {
@@ -15,6 +17,18 @@ std::vector<std::string> RatherBridge::drainChat() {
   std::vector<std::string> out;
   out.swap(pendingChat);
   return out;
+  }
+
+int RatherBridge::consumeChatScroll() {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  const int out = pendingChatScroll;
+  pendingChatScroll = 0;
+  return out;
+  }
+
+int RatherBridge::getLiveChatSize() {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  return liveChatSize;
   }
 
 bool RatherBridge::consumeReconnect() {
@@ -69,6 +83,18 @@ Java_org_opengothic_app_RatherBridge_nativeOnDialogResult(JNIEnv* env, jclass, j
     pendingDialogs.emplace_back(utf);
     env->ReleaseStringUTFChars(jjson, utf);
     }
+  }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeOnChatScroll(JNIEnv*, jclass, jint delta) {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  pendingChatScroll += int(delta);
+  }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeOnChatSizeChanged(JNIEnv*, jclass, jint pct) {
+  std::lock_guard<std::mutex> lock(bridgeMtx);
+  liveChatSize = int(pct);
   }
 
 extern "C" JNIEXPORT void JNICALL

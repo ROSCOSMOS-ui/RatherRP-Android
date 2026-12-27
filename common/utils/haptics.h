@@ -14,6 +14,8 @@ namespace RatherBridge {
   std::string getNick();
   std::string getServer();
   bool consumeReconnect();
+  int  consumeChatScroll();
+  int  getLiveChatSize();
   std::vector<std::string> drainChat();
   std::vector<std::string> drainDialogResults();
 }

@@ -278,7 +278,8 @@ public final class LauncherActivity extends Activity {
         nickInput = new EditText(this);
         nickInput.setSingleLine(true);
         nickInput.setHint("Введи свой никнейм...");
-        nickInput.setTextSize(15.5f);
+        nickInput.setTextSize(17.5f);
+        nickInput.setTypeface(loadFont(false));
         nickInput.setTextColor(COL_TEXT);
         nickInput.setHintTextColor(0xff677d7b);
         nickInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(28) });
@@ -489,6 +490,32 @@ public final class LauncherActivity extends Activity {
                 }
             } catch (IOException ignored) {}
         }
+        copyFontAsset(workDir, "CormorantInfant-SemiBold.ttf");
+        copyFontAsset(workDir, "CormorantInfant-Bold.ttf");
+    }
+
+    private Typeface loadFont(boolean bold) {
+        try {
+            return Typeface.createFromAsset(getAssets(), bold ? "fonts/CormorantInfant-Bold.ttf" : "fonts/CormorantInfant-SemiBold.ttf");
+        } catch (Exception ignored) {
+            return bold ? loadFont(true) : loadFont(false);
+        }
+    }
+
+    private void copyFontAsset(File workDir, String fileName) {
+        if (workDir == null) return;
+        File dst = new File(new File(workDir, "fonts"), fileName);
+        if (dst.isFile() && dst.length() > 10000) return;
+        try {
+            File p = dst.getParentFile();
+            if (p != null && !p.exists()) p.mkdirs();
+            try (InputStream in = getAssets().open("fonts/" + fileName);
+                 FileOutputStream out = new FileOutputStream(dst)) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+        } catch (IOException ignored) {}
     }
 
     // ---- Настройки Gothic.ini
@@ -659,6 +686,7 @@ public final class LauncherActivity extends Activity {
         final int dlg   = readIniInt("MOBILE", "dialogsize", 90);
         final int strf  = readIniInt("MOBILE", "strafe", 1);
         final int lock  = readIniInt("MOBILE", "autolock", 0);
+        final int csz   = readIniInt("MOBILE", "chatsize", 100);
         final String[] items = {
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
@@ -667,7 +695,8 @@ public final class LauncherActivity extends Activity {
             "Масштаб интерфейса: " + gui + "%",
             "Размер диалогов: " + dlg + "%",
             "Кнопки стрейфа: " + (strf != 0 ? "Вкл" : "Выкл"),
-            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл")
+            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл"),
+            "Размер шрифта чата: " + csz + "%"
         };
         themedDialog("Управление и интерфейс")
                 .setItems(items, (d, which) -> {
@@ -679,6 +708,7 @@ public final class LauncherActivity extends Activity {
                     else if (which == 5) writeIniInt("MOBILE", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : 80);
                     else if (which == 6) writeIniInt("MOBILE", "strafe", strf != 0 ? 0 : 1);
                     else if (which == 7) writeIniInt("MOBILE", "autolock", lock != 0 ? 0 : 1);
+                    else if (which == 8) writeIniInt("MOBILE", "chatsize", csz >= 150 ? 70 : (csz < 70 ? 100 : csz + 10));
                     showControlsSettings();
                 })
                 .setNegativeButton("Назад", (d, w) -> showSettingsDialog())

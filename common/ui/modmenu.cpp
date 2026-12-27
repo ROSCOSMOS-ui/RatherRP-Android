@@ -13,6 +13,7 @@
 #include <sstream>
 #include <mutex>
 #include <vector>
+#include <chrono>
 #include "scripting/modhost.h"
 #include "utils/haptics.h"
 
@@ -76,21 +77,42 @@ static void drawRatherNametags(float sw, float sh) {
 }
 
 
+static uint64_t steadyNowMs() {
+  using namespace std::chrono;
+  return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+  }
+
 std::deque<std::string> ModMenu::chatLines;
-bool                    ModMenu::chatScrollBottom = false;
+bool                    ModMenu::chatScrollBottom   = false;
+int                     ModMenu::chatScrollOffset   = 0;
+uint64_t                ModMenu::chatLastActivityMs = 0;
 
 ModMenu::ModMenu(TextureAtlas& atlas):backend(atlas) {
   setVisible(false);
   setFocusPolicy(NoFocus);
   }
 
+void ModMenu::wakeChat() {
+  chatLastActivityMs = steadyNowMs();
+  }
+
+void ModMenu::scrollChat(int deltaLines) {
+  if(deltaLines==0)
+    return;
+  chatLastActivityMs = steadyNowMs();
+  const int maxOff = std::max(0, int(chatLines.size()) - 6);
+  chatScrollOffset = std::clamp(chatScrollOffset + deltaLines, 0, maxOff);
+  }
+
 void ModMenu::pushChat(const std::string& line) {
   if(line.empty())
     return;
   chatLines.push_back(line);
-  while(chatLines.size()>60)
+  while(chatLines.size()>100)
     chatLines.pop_front();
-  chatScrollBottom = true;
+  chatScrollOffset   = 0;
+  chatScrollBottom   = true;
+  chatLastActivityMs = steadyNowMs();
   }
 
 float ModMenu::unit() const {
@@ -142,6 +164,7 @@ void ModMenu::toggle() {
 void ModMenu::openChat() {
   if(active || !sHudVisible || !Gothic::inst().isInGame())
     return;
+  wakeChat();
 #ifdef __ANDROID__
   RatherBridge::openChat();
   return;
@@ -172,6 +195,8 @@ void ModMenu::refresh() {
       return JS_NewString(ctx, res.c_str());
       });
     }
+  if(const int sc = RatherBridge::consumeChatScroll(); sc!=0)
+    scrollChat(sc);
   if(RatherBridge::consumeReconnect()) {
     Scripting::ModHost::inst().emit("rather:reconnect", [](JSContext*) {
       return JS_UNDEFINED;
@@ -187,13 +212,107 @@ void ModMenu::refresh() {
   update();
   }
 
+static bool parseHexTag(const std::string& s, size_t pos, ImVec4& outCol) {
+  if(pos + 9 > s.size() || s[pos]!='{' || s[pos+1]!='#' || s[pos+8]!='}')
+    return false;
+  auto hexNibble = [](char c) -> int {
+    if(c>='0' && c<='9') return c - '0';
+    if(c>='a' && c<='f') return 10 + (c - 'a');
+    if(c>='A' && c<='F') return 10 + (c - 'A');
+    return -1;
+    };
+  int v[6];
+  for(int i=0; i<6; ++i) {
+    v[i] = hexNibble(s[pos + 2 + size_t(i)]);
+    if(v[i] < 0)
+      return false;
+    }
+  const float r = float((v[0]<<4) | v[1]) / 255.f;
+  const float g = float((v[2]<<4) | v[3]) / 255.f;
+  const float b = float((v[4]<<4) | v[5]) / 255.f;
+  outCol = ImVec4(r, g, b, 1.f);
+  return true;
+  }
+
+static void drawColoredChatLine(const std::string& line, float alpha, float maxWidth) {
+  ImVec4 curCol(0.91f, 0.94f, 0.93f, alpha);
+  if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0)
+    curCol = ImVec4(0.62f, 0.80f, 0.72f, alpha);
+  else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0)
+    curCol = ImVec4(0.84f, 0.48f, 0.46f, alpha);
+
+  struct Span { std::string text; ImVec4 col; };
+  std::vector<Span> spans;
+  std::string buf;
+  for(size_t i=0; i<line.size(); ) {
+    ImVec4 parsed;
+    if(parseHexTag(line, i, parsed)) {
+      if(!buf.empty()) {
+        spans.push_back({buf, curCol});
+        buf.clear();
+        }
+      parsed.w = alpha;
+      curCol = parsed;
+      i += 9;
+      continue;
+      }
+    buf.push_back(line[i++]);
+    }
+  if(!buf.empty())
+    spans.push_back({buf, curCol});
+
+  // Render spans with word-aware wrapping so multi-color lines stay clean
+  float lineX = 0.f;
+  bool firstOnRow = true;
+  for(const auto& sp : spans) {
+    size_t pos = 0;
+    while(pos < sp.text.size()) {
+      size_t next = sp.text.find(' ', pos);
+      std::string word = (next==std::string::npos) ? sp.text.substr(pos) : sp.text.substr(pos, next - pos + 1);
+      pos = (next==std::string::npos) ? sp.text.size() : (next + 1);
+      const float w = ImGui::CalcTextSize(word.c_str()).x;
+      if(!firstOnRow && lineX + w > maxWidth) {
+        lineX = 0.f;
+        firstOnRow = true;
+        }
+      if(!firstOnRow)
+        ImGui::SameLine(0.f, 0.f);
+      ImGui::PushStyleColor(ImGuiCol_Text, sp.col);
+      ImGui::TextUnformatted(word.c_str());
+      ImGui::PopStyleColor();
+      lineX += w;
+      firstOnRow = false;
+      }
+    }
+  }
+
 void ModMenu::drawChatHud() {
   const float W  = float(w());
   const float H  = float(h());
-  const float x  = W*0.13f;
-  const float y  = H*0.015f;
-  const float bw = W*0.56f;
-  const float bh = chatOpen ? H*0.36f : H*0.25f;
+  const float x  = W*0.12f;
+  const float y  = H*0.014f;
+  const float bw = W*0.58f;
+  const float bh = chatOpen ? H*0.38f : H*0.28f;
+
+  // Smooth inactivity fade: bright for 10s, fades over 12s down to 0.28 alpha
+  const uint64_t nowMs = steadyNowMs();
+  if(chatLastActivityMs==0)
+    chatLastActivityMs = nowMs;
+  float alpha = 1.f;
+  if(!chatOpen && chatScrollOffset==0) {
+    const float idleSec = float(nowMs > chatLastActivityMs ? (nowMs - chatLastActivityMs) : 0) * 0.001f;
+    if(idleSec > 10.f) {
+      const float t = std::clamp((idleSec - 10.f) / 12.f, 0.f, 1.f);
+      alpha = 1.f - t * 0.72f;
+      }
+    }
+
+  int chatSizePct = RatherBridge::getLiveChatSize();
+  if(chatSizePct <= 0)
+    chatSizePct = Gothic::settingsGetI("MOBILE", "chatsize");
+  if(chatSizePct < 70 || chatSizePct > 150)
+    chatSizePct = 100;
+  const float fontScale = 0.84f * (float(chatSizePct) / 100.f);
 
   ImGui::SetNextWindowPos(ImVec2(x,y), ImGuiCond_Always);
   ImGui::SetNextWindowSize(ImVec2(bw,bh), ImGuiCond_Always);
@@ -204,30 +323,30 @@ void ModMenu::drawChatHud() {
   if(!chatOpen)
     flags |= ImGuiWindowFlags_NoInputs;
 
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, chatOpen ? ImVec4(0.07f,0.10f,0.12f,0.88f)
-                                                    : ImVec4(0.06f,0.08f,0.10f,0.44f));
-  ImGui::PushStyleColor(ImGuiCol_Border,   chatOpen ? ImVec4(0.38f,0.52f,0.50f,0.90f)
-                                                    : ImVec4(0.30f,0.40f,0.42f,0.22f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.8f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f,6.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.f);
+  const float bgAlpha     = chatOpen ? 0.88f : (0.52f * alpha);
+  const float borderAlpha = chatOpen ? 0.85f : (0.34f * alpha);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.09f, 0.11f, bgAlpha));
+  ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.36f, 0.50f, 0.48f, borderAlpha));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.9f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 11.f);
 
   if(ImGui::Begin("##rather_samp_chat", nullptr, flags)) {
-    ImGui::SetWindowFontScale(0.76f);
+    ImGui::SetWindowFontScale(fontScale);
     const float inputH = chatOpen ? (ImGui::GetFrameHeightWithSpacing() + 8.f) : 0.f;
     if(ImGui::BeginChild("##chat_scroll", ImVec2(0, -inputH), false, ImGuiWindowFlags_NoBackground)) {
+      const float availW = std::max(80.f, ImGui::GetContentRegionAvail().x - 6.f);
       if(chatLines.empty()) {
-        ImGui::TextColored(ImVec4(0.66f,0.76f,0.74f,0.88f), "Подключено, нажмите на чат чтобы открыть!");
+        ImGui::TextColored(ImVec4(0.68f, 0.78f, 0.76f, 0.90f * alpha), "Подключено — нажмите на чат, чтобы написать");
         } else {
-        for(const auto& line : chatLines) {
-          ImVec4 col(0.86f,0.89f,0.90f,0.96f);
-          if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0)
-            col = ImVec4(0.62f,0.78f,0.71f,1.f);
-          else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0)
-            col = ImVec4(0.82f,0.48f,0.46f,1.f);
-          ImGui::PushStyleColor(ImGuiCol_Text, col);
-          ImGui::TextWrapped("%s", line.c_str());
-          ImGui::PopStyleColor();
+        const int total = int(chatLines.size());
+        const int endIdx = std::max(0, total - chatScrollOffset);
+        const int startIdx = std::max(0, endIdx - 24);
+        if(chatScrollOffset > 0) {
+          ImGui::TextColored(ImVec4(0.56f, 0.78f, 0.70f, 0.95f), "▲ История чата (+%d ниже)", chatScrollOffset);
+          }
+        for(int i = startIdx; i < endIdx; ++i) {
+          drawColoredChatLine(chatLines[size_t(i)], alpha, availW);
           }
         }
       if(chatScrollBottom || !chatOpen) {
@@ -246,8 +365,8 @@ void ModMenu::drawChatHud() {
         }
       bool submit = ImGui::InputText("##chat_in", chatBuf, sizeof(chatBuf), ImGuiInputTextFlags_EnterReturnsTrue);
       ImGui::SameLine();
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f,0.60f,0.24f,0.95f));
-      ImGui::PushStyleColor(ImGuiCol_Text,   ImVec4(0.08f,0.06f,0.04f,1.f));
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.27f, 0.42f, 0.39f, 0.95f));
+      ImGui::PushStyleColor(ImGuiCol_Text,   ImVec4(0.94f, 0.96f, 0.95f, 1.f));
       if(ImGui::Button("Отпр.", ImVec2(btnW*0.60f, 0.f)))
         submit = true;
       ImGui::PopStyleColor(2);

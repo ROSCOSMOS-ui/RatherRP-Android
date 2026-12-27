@@ -30,6 +30,8 @@ class ModMenu : public Tempest::Widget {
     void openChat();
     void closeChat();
     static void pushChat(const std::string& line);
+    static void scrollChat(int deltaLines);
+    static void wakeChat();
 
     /// Repaints every frame while visible: ImGui animates and draws chat HUD.
     void refresh();
@@ -70,4 +72,6 @@ class ModMenu : public Tempest::Widget {
 
     static std::deque<std::string> chatLines;
     static bool                    chatScrollBottom;
+    static int                     chatScrollOffset;
+    static uint64_t                chatLastActivityMs;
   };

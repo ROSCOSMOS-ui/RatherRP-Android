@@ -1,4 +1,4 @@
-// Rather RP v8 — Клиентский мод (полная нативная синхронизация предметов, дропа, подбора, статических предметов мира, инвентаря, сюжета, 3D-ников, белого чата)
+// Rather RP v9 — Клиентский мод (цветной чат, динамическая дистанция, /sit цикл, /slap, /heal, /s наблюдатель, Cormorant Infant)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -27,6 +27,11 @@ let deathSent = false;
 let connectStarted = false;
 let invSyncedOnce = false;
 let pendingSnapshotReq = false;
+let isSitting = false;
+let sitAnchor = null;
+let sitGraceUntil = 0;
+let lastSitHold = 0;
+let isSpectating = false;
 
 let lastInvMap = new Map();
 let storySymbols = null;
@@ -409,6 +414,33 @@ function applyProfileStats(profile) {
   applySkills(profile.skills);
 }
 
+function playAniSafe(aniName) {
+  if (!player || !player.valid || !aniName) return;
+  try {
+    if (typeof debug !== "undefined" && typeof debug.call === "function") {
+      debug.call("AI_PlayAni", [player, aniName]);
+    }
+  } catch (_) {}
+}
+
+function startSitting() {
+  if (!player || !player.valid || player.dead || player.health <= 0) return;
+  isSitting = true;
+  sitAnchor = { x: player.x, y: player.y, z: player.z };
+  sitGraceUntil = clock + 1200;
+  lastSitHold = clock + 850;
+  playAniSafe("T_STAND_2_SIT");
+  chatPush("{#8AB8A8}* {#C4D0CE}Вы присели. Введите {#D8C088}/sit {#C4D0CE}или начните движение, чтобы встать.");
+}
+
+function stopSitting(playStandAni, silent) {
+  if (!isSitting) return;
+  isSitting = false;
+  sitAnchor = null;
+  if (playStandAni) playAniSafe("T_SIT_2_STAND");
+  if (!silent) chatPush("{#8AB8A8}* {#C4D0CE}Вы встали.");
+}
+
 function connectToServer() {
   if (peer !== null || connectStarted) return;
   connectStarted = true;
@@ -462,8 +494,8 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("Rather RP v8 подключён! Нажмите на чат, чтобы открыть.");
-  env.log("info", "CONNECTED v8 nick=" + getNickname());
+  chatPush("{#8AB8A8}[Rather RP v9] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
+  env.log("info", "CONNECTED v9 nick=" + getNickname());
 });
 
 events.on("net:error", (e) => {
@@ -620,6 +652,80 @@ events.on("net:message", (e) => {
 
     case "tp":
       if (player && player.valid && Number.isFinite(msg.x)) {
+        stopSitting(false, true);
+        const curWorld = env.worldName();
+        if (msg.world && curWorld && msg.world.toUpperCase() !== curWorld.toUpperCase()) {
+          try { world.changeLevel(msg.world, ""); } catch (_) {}
+          pendingSnapshotReq = true;
+        }
+        player.setPosition(msg.x, msg.y, msg.z);
+        if (Number.isFinite(msg.rot)) player.setRotation(msg.rot);
+      }
+      break;
+
+    case "sit_toggle":
+      if (isSpectating) {
+        chatPush("{#E07A72}Нельзя сесть в режиме наблюдателя.");
+        break;
+      }
+      if (isSitting) stopSitting(true, false);
+      else startSitting();
+      break;
+
+    case "slap":
+      if (player && player.valid) {
+        stopSitting(false, true);
+        const dx = Number.isFinite(msg.dx) ? msg.dx : 0;
+        const dy = Number.isFinite(msg.dy) ? msg.dy : 240;
+        const dz = Number.isFinite(msg.dz) ? msg.dz : 0;
+        player.setPosition(player.x + dx, player.y + dy, player.z + dz);
+      }
+      break;
+
+    case "heal":
+      if (player && player.valid) {
+        deathSent = false;
+        const targetHp = Number.isFinite(msg.hp) && msg.hp > 0 ? msg.hp : (player.maxHealth || 40);
+        const targetMp = Number.isFinite(msg.mana) ? msg.mana : (player.maxMana || 10);
+        try { player.setHealth(targetHp); } catch (_) {}
+        try { player.setMana(targetMp); } catch (_) {}
+        if (msg.revive || player.dead) {
+          playAniSafe("S_RUN");
+        }
+      }
+      break;
+
+    case "spectate_start":
+      if (player && player.valid) {
+        stopSitting(false, true);
+        isSpectating = true;
+        const curWorld = env.worldName();
+        if (msg.world && curWorld && msg.world.toUpperCase() !== curWorld.toUpperCase()) {
+          try { world.changeLevel(msg.world, ""); } catch (_) {}
+          pendingSnapshotReq = true;
+        }
+        if (Number.isFinite(msg.x)) {
+          player.setPosition(msg.x, msg.y, msg.z);
+          if (Number.isFinite(msg.rot)) player.setRotation(msg.rot);
+        }
+      }
+      break;
+
+    case "spectate_pos":
+      if (isSpectating && player && player.valid && Number.isFinite(msg.x)) {
+        player.setPosition(msg.x, msg.y, msg.z);
+        if (Number.isFinite(msg.rot)) player.setRotation(msg.rot);
+      }
+      break;
+
+    case "spectate_stop":
+      isSpectating = false;
+      if (player && player.valid && Number.isFinite(msg.x)) {
+        const curWorld = env.worldName();
+        if (msg.world && curWorld && msg.world.toUpperCase() !== curWorld.toUpperCase()) {
+          try { world.changeLevel(msg.world, ""); } catch (_) {}
+          pendingSnapshotReq = true;
+        }
         player.setPosition(msg.x, msg.y, msg.z);
         if (Number.isFinite(msg.rot)) player.setRotation(msg.rot);
       }
@@ -798,6 +904,27 @@ events.on("tick", ({ dt, time }) => {
   if (pendingSnapshotReq) {
     pendingSnapshotReq = false;
     sendMsg({ t: "req_world_snapshot", world: env.worldName() });
+  }
+
+  if (isSitting) {
+    if (player.dead || player.health <= 0) {
+      stopSitting(false, true);
+    } else if (time > sitGraceUntil) {
+      const moved = sitAnchor && Math.hypot(player.x - sitAnchor.x, player.z - sitAnchor.z) > 18;
+      const weaponOut = (player.weaponState || 0) !== 0;
+      if (moved || weaponOut) {
+        stopSitting(false, true);
+      } else if (time - lastSitHold >= 450) {
+        lastSitHold = time;
+        const anis = player.animation() || [];
+        let hasSit = false;
+        for (let i = 0; i < anis.length; i++) {
+          const a = String(anis[i] || "").toUpperCase();
+          if (a.indexOf("SIT") !== -1) { hasSit = true; break; }
+        }
+        if (!hasSit) playAniSafe("S_SIT");
+      }
+    }
   }
 
   if ((player.dead || player.health <= 0) && !deathSent) {
