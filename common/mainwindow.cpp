@@ -246,10 +246,7 @@ void MainWindow::paintEvent(PaintEvent& event) {
     }
 
   if(st==Gothic::LoadState::Idle && spawnCurtainUntil>0 && Application::tickCount() < spawnCurtainUntil) {
-    if(ratherLoading.isEmpty()) {
-      auto pm = TouchAsset::pixmap("rather_loading.png");
-      if(!pm.isEmpty()) ratherLoading = Resources::loadTexture(pm);
-    }
+    // ratherLoading already loaded during loading screen
     if(!ratherLoading.isEmpty()) {
       p.setBrush(Brush(ratherLoading,Painter::NoBlend));
       p.drawRect(0,0,this->w(),this->h(),0,0,ratherLoading.w(),ratherLoading.h());
