@@ -372,7 +372,8 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("Подключено, нажмите на чат чтобы открыть!");
+  chatPush("Rather RP v6.1 подключён! Нажмите на чат, чтобы открыть.");
+  env.log("info", "CONNECTED v6.1 nick=" + getNickname());
 });
 
 events.on("net:error", (e) => {
@@ -434,6 +435,7 @@ events.on("net:message", (e) => {
     }
 
     case "world_snapshot":
+      env.log("info", `[WORLD_SNAP] ground=${(msg.ground_items||[]).length} taken=${(msg.taken_items||[]).length}`);
       applyWorldSnapshot(msg);
       break;
 
@@ -450,16 +452,19 @@ events.on("net:message", (e) => {
       break;
 
     case "ground_spawn":
+      env.log("info", `[GROUND_SPAWN] id=${msg.id} ${msg.instance} x${msg.count} @ ${msg.x},${msg.y},${msg.z}`);
       if (msg.instance && Number.isFinite(Number(msg.x))) {
         spawnGroundItemNative(msg.id, msg.instance, msg.count, msg.x, msg.y, msg.z);
       }
       break;
 
     case "ground_remove":
+      env.log("info", `[GROUND_REMOVE] id=${msg.id} ${msg.instance}`);
       removeGroundItemNative(msg.id, msg.instance, msg.x, msg.y, msg.z);
       break;
 
     case "world_item_remove":
+      env.log("info", `[WORLD_ITEM_REMOVE] ${msg.instance} key=${msg.key || ""}`);
       if (msg.key) knownTakenItems.set(msg.key, msg);
       removeStaticWorldItemNative(msg.instance, msg.x, msg.y, msg.z);
       break;
@@ -582,6 +587,7 @@ events.on("net:message", (e) => {
 // Нативная кнопка выброса предмета из инвентаря
 events.on("player:drop", (e) => {
   if (!connected || !e || !e.instance) return;
+  env.log("info", `[DROP] ${e.instance} x${e.count} @ ${round(e.x)},${round(e.y)},${round(e.z)}`);
   const inst = String(e.instance).toUpperCase();
   const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
   sendMsg({
@@ -597,6 +603,7 @@ events.on("player:drop", (e) => {
 // Нативный подбор любого предмета в мире (из Npc::takeItem)
 events.on("player:pickup", (e) => {
   if (!connected || !e || !e.instance) return;
+  env.log("info", `[PICKUP] netId=${e.netId||0} ${e.instance} x${e.count} @ ${round(e.ox||e.x)},${round(e.oy||e.y)},${round(e.oz||e.z)}`);
   const inst = String(e.instance).toUpperCase();
   const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
   notePickupBudget(inst, cnt);
