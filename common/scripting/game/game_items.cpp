@@ -337,7 +337,7 @@ JSValue removeAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
   if(id==size_t(-1))
     return JS_FALSE;
 
-  const Tempest::Vec3 target(float(x),float(y),float(z));
+  const Tempest::Vec3 target{float(x),float(y),float(z)};
   const float         r2   = float(radius*radius);
   Item*               best = nullptr;
   float               bestD2 = r2;
