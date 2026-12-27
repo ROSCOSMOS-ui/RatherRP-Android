@@ -413,6 +413,28 @@ JSValue dropItem(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv)
   return JS_TRUE;
   }
 
+JSValue equipItem(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr || argc<1)
+    return JS_FALSE;
+  const size_t id = game::findInstance(npc->world(),js::str(ctx,argv[0]));
+  if(id==size_t(-1))
+    return JS_FALSE;
+  npc->equipItem(id);
+  return JS_TRUE;
+  }
+
+JSValue unequipItem(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr || argc<1)
+    return JS_FALSE;
+  const size_t id = game::findInstance(npc->world(),js::str(ctx,argv[0]));
+  if(id==size_t(-1))
+    return JS_FALSE;
+  npc->unequipItem(id);
+  return JS_TRUE;
+  }
+
 JSValue addItem(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
   Npc* npc = self(ctx,obj);
   if(npc==nullptr || argc<1)
@@ -627,8 +649,10 @@ void game::installNpc(JSContext* ctx) {
   js::fn(ctx,proto,"setAiVar",  setAiVar,2);
   js::fn(ctx,proto,"itemCount", itemCount,1);
   js::fn(ctx,proto,"hasItem",   hasItem,1);
-  js::fn(ctx,proto,"inventory", listInventory,0);
-  js::fn(ctx,proto,"dropItem",  dropItem,2);
+  js::fn(ctx,proto,"inventory",   listInventory,0);
+  js::fn(ctx,proto,"dropItem",    dropItem,2);
+  js::fn(ctx,proto,"equipItem",   equipItem,1);
+  js::fn(ctx,proto,"unequipItem", unequipItem,1);
 
   JSValue global = JS_GetGlobalObject(ctx);
   JS_DefinePropertyValueStr(ctx,global,HiddenProto,proto,0);

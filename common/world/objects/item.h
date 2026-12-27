@@ -48,8 +48,12 @@ class Item : public Vob {
     void    setPhysicsDisable();
     bool    isDynamic() const override;
 
-    uint8_t slot() const       { return itSlot;  }
-    void    setSlot(uint8_t s) { itSlot = s;     }
+    uint8_t  slot() const          { return itSlot;  }
+    void     setSlot(uint8_t s)    { itSlot = s;     }
+
+    uint32_t netId() const         { return netId_;  }
+    void     setNetId(uint32_t id) { netId_ = id;    }
+    Tempest::Vec3 spawnPosition() const { return originPosSet ? originPos : pos; }
 
     std::string_view    displayName() const;
     std::string_view    description() const;
@@ -100,8 +104,11 @@ class Item : public Vob {
 
     std::shared_ptr<zenkit::IItem> hitem={};
     Tempest::Vec3                  pos={};
+    Tempest::Vec3                  originPos={};
+    bool                           originPosSet = false;
 
     uint32_t                       amount   = 0;
+    uint32_t                       netId_   = 0;
     uint8_t                        equipped = 0;
     uint8_t                        itSlot   = NSLOT;
 

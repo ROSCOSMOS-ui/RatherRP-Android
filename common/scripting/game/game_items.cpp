@@ -98,9 +98,14 @@ JSValue nearby(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     put(ctx,o,"name",      std::string(it.displayName()));
     put(ctx,o,"description",std::string(it.description()));
     put(ctx,o,"count",     double(it.count()));
+    const auto op = it.spawnPosition();
+    put(ctx,o,"netId",     double(it.netId()));
     put(ctx,o,"x",         double(p.x));
     put(ctx,o,"y",         double(p.y));
     put(ctx,o,"z",         double(p.z));
+    put(ctx,o,"ox",        double(op.x));
+    put(ctx,o,"oy",        double(op.y));
+    put(ctx,o,"oz",        double(op.z));
     put(ctx,o,"distance",  double(std::sqrt(f.dist2)));
     put(ctx,o,"gold",      it.isGold());
     put(ctx,o,"mission",   it.isMission());
@@ -246,17 +251,137 @@ JSValue count(JSContext* ctx, JSValueConst, int, JSValueConst*) {
   return JS_NewUint32(ctx,n);
   }
 
+/// items.spawn(netId, instance, count, x, y, z): natively spawns a 3D world item at exact coordinates
+/// tagged with server netId (no avatar dependency, no random physics roll).
+JSValue spawnWorldItem(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<6)
+    return JS_FALSE;
+
+  uint32_t netId = 0;
+  int64_t  cnt   = 1;
+  double   x = 0, y = 0, z = 0;
+  if(JS_ToUint32(ctx,&netId,argv[0])!=0)
+    return JS_FALSE;
+  const std::string instName = js::str(ctx,argv[1]);
+  JS_ToInt64(ctx,&cnt,argv[2]);
+  JS_ToFloat64(ctx,&x,argv[3]);
+  JS_ToFloat64(ctx,&y,argv[4]);
+  JS_ToFloat64(ctx,&z,argv[5]);
+  if(cnt<=0)
+    cnt = 1;
+
+  // Deduplicate by netId if already present in this world
+  if(netId>0) {
+    for(uint32_t i=0; ; ++i) {
+      Item* ex = world->itmById(i);
+      if(ex==nullptr)
+        break;
+      if(ex->netId()==netId) {
+        ex->setPosition(float(x),float(y),float(z));
+        ex->setCount(size_t(cnt));
+        return JS_TRUE;
+        }
+      }
+    }
+
+  const size_t id = game::findInstance(*world,instName);
+  if(id==size_t(-1))
+    return JS_FALSE;
+
+  Item* it = world->addItem(id,Tempest::Vec3(float(x),float(y),float(z)));
+  if(it==nullptr)
+    return JS_FALSE;
+  it->setCount(size_t(cnt));
+  it->setNetId(netId);
+  return JS_TRUE;
+  }
+
+/// items.remove(netId): silently removes a spawned server item by netId at any distance.
+JSValue removeByNetId(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  uint32_t netId = 0;
+  if(world==nullptr || argc<1 || JS_ToUint32(ctx,&netId,argv[0])!=0 || netId==0)
+    return JS_FALSE;
+
+  for(uint32_t i=0; ; ++i) {
+    Item* it = world->itmById(i);
+    if(it==nullptr)
+      break;
+    if(it->netId()==netId) {
+      world->removeItem(*it);
+      return JS_TRUE;
+      }
+    }
+  return JS_FALSE;
+  }
+
+/// items.removeAt(instance, x, y, z, radius=180): silently removes the closest matching item (preferring static
+/// ZEN items with netId==0) within radius cm of (x,y,z) at any distance from the player.
+JSValue removeAt(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+  auto* world = Gothic::inst().world();
+  if(world==nullptr || argc<4)
+    return JS_FALSE;
+
+  const std::string instName = js::str(ctx,argv[0]);
+  double x = 0, y = 0, z = 0, radius = 180.0;
+  JS_ToFloat64(ctx,&x,argv[1]);
+  JS_ToFloat64(ctx,&y,argv[2]);
+  JS_ToFloat64(ctx,&z,argv[3]);
+  if(argc>4)
+    JS_ToFloat64(ctx,&radius,argv[4]);
+  if(radius<10.0)
+    radius = 10.0;
+
+  const size_t id = game::findInstance(*world,instName);
+  if(id==size_t(-1))
+    return JS_FALSE;
+
+  const Tempest::Vec3 target(float(x),float(y),float(z));
+  const float         r2   = float(radius*radius);
+  Item*               best = nullptr;
+  float               bestD2 = r2;
+  bool                bestIsStatic = false;
+
+  for(uint32_t i=0; ; ++i) {
+    Item* it = world->itmById(i);
+    if(it==nullptr)
+      break;
+    if(it->clsId()!=id)
+      continue;
+    const float d2Orig = (it->spawnPosition()-target).quadLength();
+    const float d2Cur  = (it->position()-target).quadLength();
+    const float d2     = std::min(d2Orig,d2Cur);
+    if(d2>r2)
+      continue;
+    const bool isStatic = (it->netId()==0);
+    if(best==nullptr || (isStatic && !bestIsStatic) || (isStatic==bestIsStatic && d2<bestD2)) {
+      best         = it;
+      bestD2       = d2;
+      bestIsStatic = isStatic;
+      }
+    }
+
+  if(best==nullptr)
+    return JS_FALSE;
+  world->removeItem(*best);
+  return JS_TRUE;
+  }
+
 }
 
 /// items: the items that lie in the world
 void game::installItems(JSContext* ctx) {
   JSValue global = JS_GetGlobalObject(ctx);
   JSValue items  = JS_NewObject(ctx);
-  js::fn(ctx,items,"nearby",    nearby,    1);
-  js::fn(ctx,items,"pickup",    pickup,    2);
-  js::fn(ctx,items,"count",     count,     0);
-  js::fn(ctx,items,"corpses",   corpses,   2);
-  js::fn(ctx,items,"lootCorpse",lootCorpse,2);
+  js::fn(ctx,items,"nearby",    nearby,        1);
+  js::fn(ctx,items,"pickup",    pickup,        2);
+  js::fn(ctx,items,"count",     count,         0);
+  js::fn(ctx,items,"corpses",   corpses,       2);
+  js::fn(ctx,items,"lootCorpse",lootCorpse,    2);
+  js::fn(ctx,items,"spawn",     spawnWorldItem,6);
+  js::fn(ctx,items,"remove",    removeByNetId, 1);
+  js::fn(ctx,items,"removeAt",  removeAt,      5);
   JS_SetPropertyStr(ctx,global,"items",items);
   JS_FreeValue(ctx,global);
   }

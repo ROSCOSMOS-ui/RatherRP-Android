@@ -23,6 +23,8 @@
 #include "camera.h"
 #include "gothic.h"
 #include "resources.h"
+#include "scripting/modhost.h"
+#include "scripting/gameapi.h"
 
 using namespace Tempest;
 
@@ -4701,6 +4703,12 @@ bool Npc::takeItem(Item& item, bool animate) {
       return false;
     }
 
+  const uint32_t    pickedNetId = item.netId();
+  const size_t      pickedCls   = item.clsId();
+  const uint32_t    pickedCnt   = uint32_t(item.count() > 0 ? item.count() : 1);
+  const auto        pickedPos   = item.position();
+  const auto        pickedOrig  = item.spawnPosition();
+
   std::unique_ptr<Item> ptr = owner.takeItem(item);
   if(ptr!=nullptr && ptr->isTorchBurn()) {
     // the burning torch from the ground becomes the torch in the hand, nothing goes to the inventory. It is taken: the
@@ -4714,6 +4722,23 @@ bool Npc::takeItem(Item& item, bool animate) {
   const size_t cls = ptr->clsId();
   Item* it = addItem(std::move(ptr));
   const bool taken = (it!=nullptr);
+
+  if(isPlayer() && taken && Scripting::ModHost::inst().hasHandlers("player:pickup")) {
+    const std::string instName = Scripting::game::instanceName(owner, pickedCls);
+    Scripting::ModHost::inst().emit("player:pickup", [pickedNetId, instName, pickedCnt, pickedPos, pickedOrig](JSContext* ctx) {
+      JSValue o = JS_NewObject(ctx);
+      JS_SetPropertyStr(ctx, o, "netId",    JS_NewUint32(ctx, pickedNetId));
+      JS_SetPropertyStr(ctx, o, "instance", JS_NewString(ctx, instName.c_str()));
+      JS_SetPropertyStr(ctx, o, "count",    JS_NewUint32(ctx, pickedCnt));
+      JS_SetPropertyStr(ctx, o, "x",        JS_NewFloat64(ctx, double(pickedPos.x)));
+      JS_SetPropertyStr(ctx, o, "y",        JS_NewFloat64(ctx, double(pickedPos.y)));
+      JS_SetPropertyStr(ctx, o, "z",        JS_NewFloat64(ctx, double(pickedPos.z)));
+      JS_SetPropertyStr(ctx, o, "ox",       JS_NewFloat64(ctx, double(pickedOrig.x)));
+      JS_SetPropertyStr(ctx, o, "oy",       JS_NewFloat64(ctx, double(pickedOrig.y)));
+      JS_SetPropertyStr(ctx, o, "oz",       JS_NewFloat64(ctx, double(pickedOrig.z)));
+      return o;
+      });
+    }
   // the hook of the mod on the insert (CoM: the weeds next to the house of Lokvar) can take the item away again: the pointer
   // would be of a deleted item (the crash in sendPassivePerc), it is looked up again
   if(it!=nullptr)

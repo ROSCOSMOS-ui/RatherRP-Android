@@ -1,4 +1,4 @@
-// Rather RP v5 — Клиентский мод (полная серверная синхронизация инвентаря, выброс из инвентаря, подбор, сюжет/квесты, 3D-ники, анимации, белый чат)
+// Rather RP v6 — Клиентский мод (полная нативная синхронизация предметов, дропа, подбора, статических предметов мира, инвентаря, сюжета, 3D-ников, белого чата)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -26,12 +26,16 @@ let connectTimeout = null;
 let deathSent = false;
 let connectStarted = false;
 let invSyncedOnce = false;
-let suppressInvUntil = 0;
+let pendingSnapshotReq = false;
 
 let lastInvMap = new Map();
-let lastNearbyCounts = new Map();
 let storySymbols = null;
 let lastStoryMap = new Map();
+
+// Учет недавних нативных pickup/drop, чтобы inv_delta не дублировал их в БД
+const recentPickupBudget = new Map(); // instance -> { count, until }
+const spawnedGroundIds = new Set();   // server ground_items.id, заспавненные локально
+const knownTakenItems = new Map();    // key -> { instance, x, y, z }
 
 const visualTracker = new Visual.Tracker();
 const playersInfo = new Map();
@@ -81,6 +85,91 @@ function getNickname() {
   return String(n || "Player").trim().slice(0, 28) || "Player";
 }
 
+function notePickupBudget(inst, count) {
+  const key = String(inst || "").toUpperCase();
+  const cur = recentPickupBudget.get(key);
+  const nextCnt = (cur && cur.until > clock ? cur.count : 0) + Math.max(1, count);
+  recentPickupBudget.set(key, { count: nextCnt, until: clock + 1500 });
+}
+
+function consumePickupBudget(inst, delta) {
+  const key = String(inst || "").toUpperCase();
+  const cur = recentPickupBudget.get(key);
+  if (!cur || cur.until <= clock) {
+    recentPickupBudget.delete(key);
+    return delta;
+  }
+  if (cur.count >= delta) {
+    cur.count -= delta;
+    if (cur.count <= 0) recentPickupBudget.delete(key);
+    return 0;
+  }
+  const rem = delta - cur.count;
+  recentPickupBudget.delete(key);
+  return rem;
+}
+
+function spawnGroundItemNative(id, instance, count, x, y, z) {
+  if (!instance || typeof items === "undefined" || typeof items.spawn !== "function") return false;
+  try {
+    const ok = items.spawn(Math.trunc(Number(id) || 0), String(instance).toUpperCase(), Math.max(1, Math.trunc(Number(count) || 1)), Number(x), Number(y), Number(z));
+    if (ok && id > 0) spawnedGroundIds.add(Math.trunc(Number(id)));
+    return ok;
+  } catch (_) {
+    return false;
+  }
+}
+
+function removeGroundItemNative(id, instance, x, y, z) {
+  if (typeof items === "undefined") return false;
+  const nid = Math.trunc(Number(id) || 0);
+  if (nid > 0) spawnedGroundIds.delete(nid);
+  try {
+    if (nid > 0 && typeof items.remove === "function") {
+      if (items.remove(nid)) return true;
+    }
+    if (instance && typeof items.removeAt === "function" && Number.isFinite(Number(x))) {
+      return items.removeAt(String(instance).toUpperCase(), Number(x), Number(y), Number(z), 250);
+    }
+  } catch (_) {}
+  return false;
+}
+
+function removeStaticWorldItemNative(instance, x, y, z) {
+  if (!instance || typeof items === "undefined" || typeof items.removeAt !== "function") return false;
+  if (!Number.isFinite(Number(x))) return false;
+  try {
+    return items.removeAt(String(instance).toUpperCase(), Number(x), Number(y), Number(z), 180);
+  } catch (_) {
+    return false;
+  }
+}
+
+function applyWorldSnapshot(msg) {
+  // Удаляем локально заспавненные ранее серверные предметы (например при смене vw)
+  if (typeof items !== "undefined" && typeof items.remove === "function") {
+    for (const oldId of spawnedGroundIds) {
+      try { items.remove(oldId); } catch (_) {}
+    }
+  }
+  spawnedGroundIds.clear();
+  knownTakenItems.clear();
+
+  if (Array.isArray(msg.taken_items)) {
+    for (const ti of msg.taken_items) {
+      if (!ti || !ti.instance) continue;
+      if (ti.key) knownTakenItems.set(ti.key, ti);
+      removeStaticWorldItemNative(ti.instance, ti.x, ti.y, ti.z);
+    }
+  }
+  if (Array.isArray(msg.ground_items)) {
+    for (const gi of msg.ground_items) {
+      if (!gi || !gi.instance) continue;
+      spawnGroundItemNative(gi.id, gi.instance, gi.count, gi.x, gi.y, gi.z);
+    }
+  }
+}
+
 function applyWorldEnv(envMsg) {
   if (!envMsg) return;
   try {
@@ -115,23 +204,8 @@ function snapshotPlayerInventory() {
   return map;
 }
 
-function snapshotNearbyGround() {
-  const map = new Map();
-  if (typeof items === "undefined" || typeof items.nearby !== "function") return map;
-  try {
-    const list = items.nearby(420) || [];
-    for (const it of list) {
-      if (!it || !it.instance) continue;
-      const inst = String(it.instance).toUpperCase();
-      map.set(inst, (map.get(inst) || 0) + (Math.trunc(Number(it.count) || 1)));
-    }
-  } catch (_) {}
-  return map;
-}
-
 function applyInventorySync(msg) {
   if (!player || !player.valid) return;
-  suppressInvUntil = clock + 450;
 
   const serverMap = new Map();
   if (Array.isArray(msg.items)) {
@@ -157,15 +231,22 @@ function applyInventorySync(msg) {
     else if (current > target) player.removeItem(inst, current - target);
   }
 
+  // Нативная экипировка локального игрока (добавлена в v6 C++ API)
   try {
-    if (typeof msg.armor === "string" && msg.armor) player.setArmor(msg.armor);
-    if (typeof msg.melee_weapon === "string" || typeof msg.ranged_weapon === "string") {
-      player.setEquipment(msg.melee_weapon || "", msg.ranged_weapon || "");
+    if (typeof player.equipItem === "function") {
+      if (typeof msg.armor === "string" && msg.armor && (player.armor || "").toUpperCase() !== msg.armor.toUpperCase()) {
+        player.equipItem(msg.armor);
+      }
+      if (typeof msg.melee_weapon === "string" && msg.melee_weapon && (player.weaponItem || "").toUpperCase() !== msg.melee_weapon.toUpperCase()) {
+        player.equipItem(msg.melee_weapon);
+      }
+      if (typeof msg.ranged_weapon === "string" && msg.ranged_weapon && (player.rangedItem || "").toUpperCase() !== msg.ranged_weapon.toUpperCase()) {
+        player.equipItem(msg.ranged_weapon);
+      }
     }
   } catch (_) {}
 
   lastInvMap = snapshotPlayerInventory();
-  lastNearbyCounts = snapshotNearbyGround();
   invSyncedOnce = true;
 }
 
@@ -212,7 +293,7 @@ function pollStoryProgress() {
       const n = Math.trunc(Number(v));
       if (!Number.isFinite(n)) continue;
       const prev = lastStoryMap.has(sym) ? lastStoryMap.get(sym) : 0;
-      if (n > prev) {
+      if (n !== prev && (sym !== "KAPITEL" || n > prev)) {
         lastStoryMap.set(sym, n);
         updates.push({ key: sym, value: n });
       }
@@ -310,6 +391,8 @@ events.on("net:disconnect", (e) => {
   connected = false;
   isNpcHost = false;
   invSyncedOnce = false;
+  spawnedGroundIds.clear();
+  knownTakenItems.clear();
   avatars.clear();
   clientSync.clear();
   hostSync.reset();
@@ -339,6 +422,7 @@ events.on("net:message", (e) => {
         const curWorld = env.worldName();
         if (pr.world && curWorld && pr.world.toUpperCase() !== curWorld.toUpperCase()) {
           try { world.changeLevel(pr.world, ""); } catch (_) {}
+          pendingSnapshotReq = true;
         }
         if (player && player.valid && Number.isFinite(pr.x)) {
           player.setPosition(pr.x, pr.y, pr.z);
@@ -348,6 +432,10 @@ events.on("net:message", (e) => {
       }
       break;
     }
+
+    case "world_snapshot":
+      applyWorldSnapshot(msg);
+      break;
 
     case "world_env":
       applyWorldEnv(msg);
@@ -361,57 +449,20 @@ events.on("net:message", (e) => {
       applyInventorySync(msg);
       break;
 
-    case "ground_spawn": {
-      if (!msg.instance) break;
-      const inst = String(msg.instance).toUpperCase();
-      const cnt = Math.max(1, Math.trunc(Number(msg.count) || 1));
-      suppressInvUntil = clock + 450;
-      try {
-        if (msg.dropperId === myId && player && player.valid && typeof player.dropItem === "function") {
-          player.addItem(inst, cnt);
-          player.dropItem(inst, cnt);
-          lastInvMap = snapshotPlayerInventory();
-        } else {
-          const av = avatars.list.get(msg.dropperId);
-          if (av && av.npc && av.npc.valid && typeof av.npc.dropItem === "function") {
-            av.npc.addItem(inst, cnt);
-            av.npc.dropItem(inst, cnt);
-          }
-        }
-      } catch (_) {}
-      lastNearbyCounts = snapshotNearbyGround();
+    case "ground_spawn":
+      if (msg.instance && Number.isFinite(Number(msg.x))) {
+        spawnGroundItemNative(msg.id, msg.instance, msg.count, msg.x, msg.y, msg.z);
+      }
       break;
-    }
 
-    case "ground_remove": {
-      if (!msg.instance || typeof items === "undefined" || typeof items.nearby !== "function") break;
-      const inst = String(msg.instance).toUpperCase();
-      try {
-        const list = items.nearby(1500) || [];
-        let bestIdx = -1;
-        let bestCount = 0;
-        let bestD2 = 450 * 450;
-        for (const it of list) {
-          if (!it || String(it.instance || "").toUpperCase() !== inst) continue;
-          const dx = it.x - msg.x, dy = it.y - msg.y, dz = it.z - msg.z;
-          const d2 = dx * dx + dy * dy + dz * dz;
-          if (d2 <= bestD2) {
-            bestD2 = d2;
-            bestIdx = it.index;
-            bestCount = Math.max(1, Math.trunc(Number(it.count) || 1));
-          }
-        }
-        if (bestIdx >= 0) {
-          suppressInvUntil = clock + 450;
-          if (items.pickup(bestIdx, false)) {
-            player.removeItem(inst, bestCount);
-            lastInvMap = snapshotPlayerInventory();
-          }
-        }
-      } catch (_) {}
-      lastNearbyCounts = snapshotNearbyGround();
+    case "ground_remove":
+      removeGroundItemNative(msg.id, msg.instance, msg.x, msg.y, msg.z);
       break;
-    }
+
+    case "world_item_remove":
+      if (msg.key) knownTakenItems.set(msg.key, msg);
+      removeStaticWorldItemNative(msg.instance, msg.x, msg.y, msg.z);
+      break;
 
     case "skills_sync":
       applySkills(msg.skills);
@@ -430,14 +481,18 @@ events.on("net:message", (e) => {
         const curWorld = env.worldName();
         if (msg.world && curWorld && msg.world.toUpperCase() !== curWorld.toUpperCase()) {
           try { world.changeLevel(msg.world, ""); } catch (_) {}
+          pendingSnapshotReq = true;
         }
         player.setHealth(msg.hp || msg.max_hp || 40);
         if (Number.isFinite(msg.mana)) player.setMana(msg.mana);
         player.setPosition(msg.x, msg.y, msg.z);
         if (Number.isFinite(msg.rot)) player.setRotation(msg.rot);
         try {
-          if (msg.armor) player.setArmor(msg.armor);
-          player.setEquipment(msg.melee_weapon || "", msg.ranged_weapon || "");
+          if (typeof player.equipItem === "function") {
+            if (msg.armor) player.equipItem(msg.armor);
+            if (msg.melee_weapon) player.equipItem(msg.melee_weapon);
+            if (msg.ranged_weapon) player.equipItem(msg.ranged_weapon);
+          }
         } catch (_) {}
       }
       break;
@@ -527,14 +582,36 @@ events.on("net:message", (e) => {
 // Нативная кнопка выброса предмета из инвентаря
 events.on("player:drop", (e) => {
   if (!connected || !e || !e.instance) return;
-  suppressInvUntil = clock + 450;
+  const inst = String(e.instance).toUpperCase();
+  const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
   sendMsg({
     t: "item_drop",
-    instance: String(e.instance).toUpperCase(),
-    count: Math.max(1, Math.trunc(Number(e.count) || 1)),
+    instance: inst,
+    count: cnt,
     x: round(Number(e.x) || player.x),
     y: round(Number(e.y) || player.y),
     z: round(Number(e.z) || player.z),
+  });
+});
+
+// Нативный подбор любого предмета в мире (из Npc::takeItem)
+events.on("player:pickup", (e) => {
+  if (!connected || !e || !e.instance) return;
+  const inst = String(e.instance).toUpperCase();
+  const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
+  notePickupBudget(inst, cnt);
+  sendMsg({
+    t: "item_pickup",
+    netId: Math.trunc(Number(e.netId) || 0),
+    instance: inst,
+    count: cnt,
+    x: round(Number(e.x) || player.x),
+    y: round(Number(e.y) || player.y),
+    z: round(Number(e.z) || player.z),
+    ox: round(Number(e.ox) || Number(e.x) || player.x),
+    oy: round(Number(e.oy) || Number(e.y) || player.y),
+    oz: round(Number(e.oz) || Number(e.z) || player.z),
+    world: env.worldName() || "",
   });
 });
 
@@ -553,7 +630,10 @@ events.on("world:change", () => {
   avatars.forget();
   clientSync.forget();
   hostSync.reset();
+  spawnedGroundIds.clear();
+  knownTakenItems.clear();
   storySymbols = null;
+  pendingSnapshotReq = true;
 });
 
 events.on("tick", ({ dt, time }) => {
@@ -562,6 +642,11 @@ events.on("tick", ({ dt, time }) => {
 
   if (!connectStarted) connectToServer();
   if (!connected) return;
+
+  if (pendingSnapshotReq) {
+    pendingSnapshotReq = false;
+    sendMsg({ t: "req_world_snapshot", world: env.worldName() });
+  }
 
   if ((player.dead || player.health <= 0) && !deathSent) {
     deathSent = true;
@@ -615,40 +700,33 @@ events.on("tick", ({ dt, time }) => {
     }
   }
 
-  // Полная синхронизация инвентаря (подбор предметов с земли, сундуки, торговля, квесты, расходники)
-  if (invSyncedOnce && time >= suppressInvUntil && time - lastInvPoll >= INV_POLL_MS) {
+  // Синхронизация прочих изменений инвентаря (зелья, еда, торговля, квесты, лут)
+  if (invSyncedOnce && time - lastInvPoll >= INV_POLL_MS) {
     lastInvPoll = time;
     const curInv = snapshotPlayerInventory();
-    const curNearby = snapshotNearbyGround();
     const gained = [];
     const lost = [];
-    let fromGround = false;
 
     const allKeys = new Set([...lastInvMap.keys(), ...curInv.keys()]);
     for (const inst of allKeys) {
       const prev = lastInvMap.get(inst) || 0;
       const nowC = curInv.get(inst) || 0;
       if (nowC > prev) {
-        gained.push({ instance: inst, count: nowC - prev });
-        const prevNear = lastNearbyCounts.get(inst) || 0;
-        const nowNear = curNearby.get(inst) || 0;
-        if (prevNear > nowNear) fromGround = true;
+        const rem = consumePickupBudget(inst, nowC - prev);
+        if (rem > 0) gained.push({ instance: inst, count: rem });
       } else if (nowC < prev) {
         lost.push({ instance: inst, count: prev - nowC });
       }
     }
 
     lastInvMap = curInv;
-    lastNearbyCounts = curNearby;
 
     if (gained.length > 0 || lost.length > 0) {
       sendMsg({
         t: "inv_delta",
         gained,
         lost,
-        fromGround,
         world: env.worldName() || "",
-        pos: { x: round(player.x), y: round(player.y), z: round(player.z) },
         armor: player.armor || "",
         melee_weapon: player.weaponItem || "",
         ranged_weapon: player.rangedItem || "",

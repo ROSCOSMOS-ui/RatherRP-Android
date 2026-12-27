@@ -79,7 +79,8 @@ Item::Item(World &owner, Serialize &fin, Type type)
 
 Item::Item(Item &&it)
   : Vob(it.world), hitem(it.hitem),
-    pos(it.pos),equipped(it.equipped),itSlot(it.itSlot),visual(std::move(it.visual)) {
+    pos(it.pos),originPos(it.originPos),originPosSet(it.originPosSet),
+    amount(it.amount),netId_(it.netId_),equipped(it.equipped),itSlot(it.itSlot),visual(std::move(it.visual)) {
   setLocalTransform(it.localTransform());
   physic = std::move(it.physic);
   hitem->user_ptr = this;
@@ -149,6 +150,10 @@ bool Item::isTorchBurn() const {
 
 void Item::setPosition(float x, float y, float z) {
   pos={x,y,z};
+  if(!originPosSet) {
+    originPos = pos;
+    originPosSet = true;
+    }
   updateMatrix();
   }
 
@@ -159,6 +164,10 @@ void Item::setObjMatrix(const Tempest::Matrix4x4 &m) {
   pos.x = m.at(3,0);
   pos.y = m.at(3,1);
   pos.z = m.at(3,2);
+  if(!originPosSet) {
+    originPos = pos;
+    originPosSet = true;
+    }
   setLocalTransform(m);
   visual.setObjMatrix(m);
   }
