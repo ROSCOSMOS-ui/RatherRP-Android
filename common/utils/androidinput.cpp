@@ -399,44 +399,79 @@ AndroidInput::Preferences AndroidInput::preferences() {
   return cached;
   }
 
+static int sanitizeShadowSize(int v, int defVal) {
+  if(v==0 || v==128 || v==256 || v==512 || v==1024 || v==2048)
+    return v;
+  // Migrate legacy 1/2/3 index values from older Rather menus
+  if(v==1) return 256;
+  if(v==2) return 512;
+  if(v==3) return 1024;
+  return defVal;
+  }
+
 AndroidInput::Preferences AndroidInput::readPreferences() {
+  const Preferences def;
   Preferences ret;
-  if(Gothic::settingsGetI(Section,"version")==0)
-    return ret;
-  if(!Gothic::settingsGetS(Section,"opacity").empty())
-    ret.opacity = std::clamp(Gothic::settingsGetI(Section,"opacity"),20,100);
-  if(!Gothic::settingsGetS(Section,"dialogsize").empty())
-    ret.dialogsize = std::clamp(Gothic::settingsGetI(Section,"dialogsize"),50,150);
-  ret.buttons     = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingButtons]);
-  ret.resolution  = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingResolution]);
-  ret.shadows     = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingShadows]);
-  ret.effects     = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingEffects]);
-  ret.fps         = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingFps]);
-  ret.deadzone    = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingDeadzone]);
-  ret.sensitivity = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingSensitivity]);
-  if(Gothic::settingsGetI(Section,"version")>=2)
-    ret.vibration = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingVibration]);
-  if(Gothic::settingsGetI(Section,"version")>=3)
-    ret.gui = std::clamp(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingGui]),50,200);
-  if(Gothic::settingsGetI(Section,"version")>=4)
-    ret.speed = std::clamp(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingSpeed]),100,300);
-  if(Gothic::settingsGetI(Section,"version")>=5) {
-    ret.hudNumbers = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingHudNumbers])!=0 ? 1 : 0;
-    ret.hudXp      = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingHudXp])!=0 ? 1 : 0;
+  const int ver = Gothic::settingsGetI(Section,"version");
+  auto hasKey = [](const char* k) { return !Gothic::settingsGetS(Section,k).empty(); };
+  auto readRange = [&](const char* k, int lo, int hi, int fallback) {
+    if(!hasKey(k)) return fallback;
+    const int v = Gothic::settingsGetI(Section,k);
+    return (v>=lo && v<=hi) ? v : fallback;
+    };
+
+  ret.opacity     = readRange("opacity",20,100,100);
+  ret.dialogsize  = readRange("dialogsize",50,150,90);
+  ret.buttons     = readRange(SettingNames[Mobile::SettingButtons],60,140,def.buttons);
+  ret.resolution  = readRange(SettingNames[Mobile::SettingResolution],25,100,def.resolution);
+  ret.shadows     = hasKey(SettingNames[Mobile::SettingShadows])
+                      ? sanitizeShadowSize(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingShadows]),def.shadows)
+                      : def.shadows;
+  ret.effects     = hasKey(SettingNames[Mobile::SettingEffects])
+                      ? (Gothic::settingsGetI(Section,SettingNames[Mobile::SettingEffects])!=0 ? 1 : 0)
+                      : def.effects;
+  {
+    const int rawFps = hasKey(SettingNames[Mobile::SettingFps]) ? Gothic::settingsGetI(Section,SettingNames[Mobile::SettingFps]) : 0;
+    ret.fps = (rawFps==30 || rawFps==45 || rawFps==60) ? rawFps : def.fps;
+  }
+  ret.deadzone    = readRange(SettingNames[Mobile::SettingDeadzone],15,40,def.deadzone);
+  ret.sensitivity = readRange(SettingNames[Mobile::SettingSensitivity],60,180,def.sensitivity);
+
+  if(ver==0 || ver>=2)
+    ret.vibration = hasKey(SettingNames[Mobile::SettingVibration])
+                      ? (Gothic::settingsGetI(Section,SettingNames[Mobile::SettingVibration])!=0 ? 1 : 0)
+                      : def.vibration;
+  if(ver==0 || ver>=3)
+    ret.gui = readRange(SettingNames[Mobile::SettingGui],50,200,def.gui);
+  if(ver==0 || ver>=4)
+    ret.speed = readRange(SettingNames[Mobile::SettingSpeed],100,300,def.speed);
+  if(ver==0 || ver>=5) {
+    if(hasKey(SettingNames[Mobile::SettingHudNumbers]))
+      ret.hudNumbers = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingHudNumbers])!=0 ? 1 : 0;
+    if(hasKey(SettingNames[Mobile::SettingHudXp]))
+      ret.hudXp      = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingHudXp])!=0 ? 1 : 0;
     }
-  if(Gothic::settingsGetI(Section,"version")>=6)
-    ret.strafe = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingStrafe])!=0 ? 1 : 0;
-  if(Gothic::settingsGetI(Section,"version")>=7)
-    ret.autoLock = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingAutoLock])!=0 ? 1 : 0;
-  if(Gothic::settingsGetI(Section,"version")>=8)
-    ret.reflections = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingReflections])!=0 ? 1 : 0;
-  if(Gothic::settingsGetI(Section,"version")>=9)
-    ret.padStyle = Gothic::settingsGetI(Section,SettingNames[Mobile::SettingPadStyle])!=0 ? 1 : 0;
-  if(Gothic::settingsGetI(Section,"version")>=10)
-    ret.rain = std::clamp(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingRain]),0,3);
-  if(Gothic::settingsGetI(Section,"version")>=11)
-    ret.wetGround = std::clamp(Gothic::settingsGetI(Section,SettingNames[Mobile::SettingWetGround]),0,2);
-  // Rather RP v10: always keep game alive in background so minimizing never kills the session
+  if(ver==0 || ver>=6)
+    ret.strafe = hasKey(SettingNames[Mobile::SettingStrafe])
+                   ? (Gothic::settingsGetI(Section,SettingNames[Mobile::SettingStrafe])!=0 ? 1 : 0)
+                   : def.strafe;
+  if(ver==0 || ver>=7)
+    ret.autoLock = hasKey(SettingNames[Mobile::SettingAutoLock])
+                     ? (Gothic::settingsGetI(Section,SettingNames[Mobile::SettingAutoLock])!=0 ? 1 : 0)
+                     : def.autoLock;
+  if(ver==0 || ver>=8)
+    ret.reflections = hasKey(SettingNames[Mobile::SettingReflections])
+                        ? (Gothic::settingsGetI(Section,SettingNames[Mobile::SettingReflections])!=0 ? 1 : 0)
+                        : def.reflections;
+  if(ver==0 || ver>=9)
+    ret.padStyle = hasKey(SettingNames[Mobile::SettingPadStyle])
+                     ? (Gothic::settingsGetI(Section,SettingNames[Mobile::SettingPadStyle])!=0 ? 1 : 0)
+                     : def.padStyle;
+  if(ver==0 || ver>=10)
+    ret.rain = readRange(SettingNames[Mobile::SettingRain],0,3,def.rain);
+  if(ver==0 || ver>=11)
+    ret.wetGround = readRange(SettingNames[Mobile::SettingWetGround],0,2,def.wetGround);
+  // Rather RP v10+: always keep game alive in background so minimizing never kills the session
   ret.background = 1;
   return ret;
   }
@@ -504,10 +539,44 @@ void AndroidInput::Controller::bind() {
     Gothic::settingsSetI(Section,"version",12);
     Gothic::flushSettings();
     }
-  if(Gothic::settingsGetS(Section,"opacity").empty())
-    Gothic::settingsSetI(Section,"opacity",100);
-  if(Gothic::settingsGetS(Section,"dialogsize").empty())
-    Gothic::settingsSetI(Section,"dialogsize",90);
+  // Rather RP v11: auto-repair any missing or zeroed/invalid [MOBILE] keys in Gothic.ini
+  {
+    const Preferences clean = readPreferences();
+    bool repaired = false;
+    auto ensureKey = [&](const char* k, int cleanVal) {
+      if(Gothic::settingsGetS(Section,k).empty() || Gothic::settingsGetI(Section,k)!=cleanVal) {
+        Gothic::settingsSetI(Section,k,cleanVal);
+        repaired = true;
+        }
+      };
+    ensureKey(SettingNames[Mobile::SettingButtons],    clean.buttons);
+    ensureKey(SettingNames[Mobile::SettingResolution], clean.resolution);
+    ensureKey(SettingNames[Mobile::SettingShadows],    clean.shadows);
+    ensureKey(SettingNames[Mobile::SettingEffects],    clean.effects);
+    ensureKey(SettingNames[Mobile::SettingFps],        clean.fps);
+    ensureKey(SettingNames[Mobile::SettingDeadzone],   clean.deadzone);
+    ensureKey(SettingNames[Mobile::SettingSensitivity],clean.sensitivity);
+    ensureKey(SettingNames[Mobile::SettingVibration],  clean.vibration);
+    ensureKey(SettingNames[Mobile::SettingGui],        clean.gui);
+    ensureKey(SettingNames[Mobile::SettingSpeed],      clean.speed);
+    ensureKey(SettingNames[Mobile::SettingHudNumbers], clean.hudNumbers);
+    ensureKey(SettingNames[Mobile::SettingHudXp],      clean.hudXp);
+    ensureKey(SettingNames[Mobile::SettingStrafe],     clean.strafe);
+    ensureKey(SettingNames[Mobile::SettingAutoLock],   clean.autoLock);
+    ensureKey(SettingNames[Mobile::SettingReflections],clean.reflections);
+    ensureKey(SettingNames[Mobile::SettingPadStyle],   clean.padStyle);
+    ensureKey(SettingNames[Mobile::SettingRain],       clean.rain);
+    ensureKey(SettingNames[Mobile::SettingWetGround],  clean.wetGround);
+    ensureKey(SettingNames[Mobile::SettingBackground], 1);
+    ensureKey("opacity",    clean.opacity);
+    ensureKey("dialogsize", clean.dialogsize);
+    if(Gothic::settingsGetI(Section,"version")<12) {
+      Gothic::settingsSetI(Section,"version",12);
+      repaired = true;
+      }
+    if(repaired)
+      Gothic::flushSettings();
+  }
   loadHudPlaces();
 
 #ifdef __ANDROID__

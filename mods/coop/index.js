@@ -1,4 +1,4 @@
-// Rather RP v10 — Клиентский мод (цветной чат, динамическая дистанция, /sit цикл, /slap, /heal, /s наблюдатель, Cormorant Infant)
+// Rather RP v11 — Клиентский мод (админ-облик /askin, полёт /fly, бессмертие /agm, живые настройки, цветной чат)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -32,6 +32,12 @@ let sitAnchor = null;
 let sitGraceUntil = 0;
 let lastSitHold = 0;
 let isSpectating = false;
+let adminSkinActive = false;
+let adminSkinArmor = "";
+let adminSkinTempAdded = false;
+let flyModeActive = false;
+let lastFlyBoost = 0;
+let godModeActive = false;
 
 let lastInvMap = new Map();
 let storySymbols = null;
@@ -290,6 +296,10 @@ function applyInventorySync(msg) {
     else serverMap.delete(GOLD_INSTANCE);
   }
 
+  if (adminSkinActive && adminSkinArmor && adminSkinTempAdded) {
+    serverMap.set(adminSkinArmor, Math.max(1, serverMap.get(adminSkinArmor) || 0));
+  }
+
   const curMap = snapshotPlayerInventory();
   const allKeys = new Set([...curMap.keys(), ...serverMap.keys()]);
   for (const inst of allKeys) {
@@ -302,8 +312,9 @@ function applyInventorySync(msg) {
   // Нативная экипировка локального игрока (добавлена в v6 C++ API)
   try {
     if (typeof player.equipItem === "function") {
-      if (typeof msg.armor === "string" && msg.armor && (player.armor || "").toUpperCase() !== msg.armor.toUpperCase()) {
-        player.equipItem(msg.armor);
+      const wantArmor = (adminSkinActive && adminSkinArmor) ? adminSkinArmor : msg.armor;
+      if (typeof wantArmor === "string" && wantArmor && (player.armor || "").toUpperCase() !== wantArmor.toUpperCase()) {
+        player.equipItem(wantArmor);
       }
       if (typeof msg.melee_weapon === "string" && msg.melee_weapon && (player.weaponItem || "").toUpperCase() !== msg.melee_weapon.toUpperCase()) {
         player.equipItem(msg.melee_weapon);
@@ -710,6 +721,57 @@ events.on("net:message", (e) => {
       }
       break;
 
+    case "admin_skin":
+      if (player && player.valid) {
+        const armorInst = String(msg.armor || "ITAR_DEMENTOR").toUpperCase();
+        try {
+          if (msg.on) {
+            const hadCount = typeof player.itemCount === "function" ? (player.itemCount(armorInst) || 0) : 0;
+            if (hadCount <= 0 && typeof player.addItem === "function") {
+              player.addItem(armorInst, 1);
+              adminSkinTempAdded = true;
+            } else {
+              adminSkinTempAdded = false;
+            }
+            adminSkinArmor = armorInst;
+            adminSkinActive = true;
+            if (typeof player.equipItem === "function") player.equipItem(armorInst);
+          } else {
+            const prev = typeof msg.prevArmor === "string" ? msg.prevArmor : "";
+            const toRemove = adminSkinArmor || armorInst;
+            adminSkinActive = false;
+            adminSkinArmor = "";
+            if (typeof player.unequipItem === "function" && toRemove) {
+              try { player.unequipItem(toRemove); } catch (_) {}
+            }
+            if (adminSkinTempAdded && typeof player.removeItem === "function" && toRemove) {
+              try { player.removeItem(toRemove, 1); } catch (_) {}
+            }
+            adminSkinTempAdded = false;
+            if (prev && typeof player.equipItem === "function") {
+              try { player.equipItem(prev); } catch (_) {}
+            }
+          }
+        } catch (_) {}
+        lastInvMap = snapshotPlayerInventory();
+      }
+      break;
+
+    case "fly_mode":
+      flyModeActive = !!msg.on;
+      break;
+
+    case "god_mode":
+      godModeActive = !!msg.on;
+      if (godModeActive && player && player.valid) {
+        deathSent = false;
+        try {
+          if (player.maxHealth > 0) player.setHealth(player.maxHealth);
+          if (player.maxMana > 0) player.setMana(player.maxMana);
+        } catch (_) {}
+      }
+      break;
+
     case "heal":
       if (player && player.valid) {
         deathSent = false;
@@ -961,7 +1023,32 @@ events.on("tick", ({ dt, time }) => {
     }
   }
 
-  if ((player.dead || player.health <= 0) && !deathSent) {
+  if (godModeActive && !player.dead) {
+    try {
+      if (player.maxHealth > 0 && player.health < player.maxHealth) player.setHealth(player.maxHealth);
+      if (player.maxMana > 0 && player.mana < player.maxMana) player.setMana(player.maxMana);
+    } catch (_) {}
+  }
+
+  if (flyModeActive && !isSpectating && !player.dead && time - lastFlyBoost >= 320) {
+    const anis = player.animation() || [];
+    let isJumping = false;
+    for (let i = 0; i < anis.length; i++) {
+      const layer = anis[i];
+      const name = String(Array.isArray(layer) ? (layer[0] || "") : (layer || "")).toUpperCase();
+      if (name.indexOf("JUMP") !== -1) { isJumping = true; break; }
+    }
+    if (isJumping) {
+      lastFlyBoost = time;
+      stopSitting(false, true);
+      const rad = (Number(player.rotation) || 0) * Math.PI / 180;
+      const dx = Math.cos(rad) * 340;
+      const dz = Math.sin(rad) * 340;
+      player.setPosition(player.x + dx, player.y + 240, player.z + dz);
+    }
+  }
+
+  if (!godModeActive && (player.dead || player.health <= 0) && !deathSent) {
     deathSent = true;
     sendMsg({ t: "death" });
   } else if (!player.dead && player.health > 0 && deathSent) {

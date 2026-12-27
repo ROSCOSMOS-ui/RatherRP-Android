@@ -652,10 +652,6 @@ public final class RatherBridge {
 
     private static void writeMobileIni(Activity act, String key, int val) {
         writeIniKeyToFile(activeIniFile(act), "MOBILE", key, val);
-        if (!"version".equalsIgnoreCase(key)) {
-            writeIniKeyToFile(activeIniFile(act), "MOBILE", "version", 12);
-            writeIniKeyToFile(activeIniFile(act), "MOBILE", "background", 1);
-        }
         try { nativeSetMobileSetting(key, val); } catch (Throwable ignored) {}
     }
 
@@ -714,20 +710,56 @@ public final class RatherBridge {
         } catch (IOException ignored) {}
     }
 
+    private static int sanitizeShadow(int v) {
+        if (v == 0 || v == 128 || v == 256 || v == 512 || v == 1024 || v == 2048) return v;
+        if (v == 1) return 256;
+        if (v == 2) return 512;
+        if (v == 3) return 1024;
+        return 256;
+    }
+
+    private static String shadowLabel(int v) {
+        switch (sanitizeShadow(v)) {
+            case 0:    return "Выкл";
+            case 128:  return "Мин. (128)";
+            case 256:  return "Низкие (256)";
+            case 512:  return "Средние (512)";
+            case 1024: return "Высокие (1024)";
+            case 2048: return "Ультра (2048)";
+            default:   return "Низкие (256)";
+        }
+    }
+
+    private static int nextShadow(int v) {
+        switch (sanitizeShadow(v)) {
+            case 0:    return 128;
+            case 128:  return 256;
+            case 256:  return 512;
+            case 512:  return 1024;
+            case 1024: return 2048;
+            default:   return 0;
+        }
+    }
+
     private static void showInGameSettings(final Activity act) {
-        final int res  = readMobileIni(act, "resolution", 100);
-        final int sh   = readMobileIni(act, "shadows", 1);
-        final int fps  = readMobileIni(act, "fps", 60);
-        final int btn  = readMobileIni(act, "buttons", 120);
-        final int opa  = readMobileIni(act, "opacity", 100);
-        final int sens = readMobileIni(act, "sensitivity", 100);
+        final int rawRes = readMobileIni(act, "resolution", 50);
+        final int res  = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
+        final int sh   = sanitizeShadow(readMobileIni(act, "shadows", 256));
+        final int rawFps = readMobileIni(act, "fps", 30);
+        final int fps  = (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30;
+        final int rawBtn = readMobileIni(act, "buttons", 120);
+        final int btn  = (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120;
+        final int rawOpa = readMobileIni(act, "opacity", 100);
+        final int opa  = (rawOpa >= 20 && rawOpa <= 100) ? rawOpa : 100;
+        final int rawSens = readMobileIni(act, "sensitivity", 100);
+        final int sens = (rawSens >= 60 && rawSens <= 180) ? rawSens : 100;
         final int vib  = readMobileIni(act, "vibration", 1);
-        final int csz  = readMobileIni(act, "chatsize", 100);
-        final String[] shNames = {"Выкл", "Низкие", "Средние", "Высокие"};
+        final int rawCsz = readMobileIni(act, "chatsize", 100);
+        final int csz  = (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100;
         final String[] items = {
             "3D-разрешение: " + res + "%",
-            "Тени: " + shNames[Math.max(0, Math.min(3, sh))],
-            "Лимит FPS: " + (fps <= 0 ? "Без лимита" : String.valueOf(fps)),
+            "Тени: " + shadowLabel(sh),
+            "Лимит FPS: " + fps,
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
             "Чувствительность: " + sens + "%",
@@ -737,15 +769,15 @@ public final class RatherBridge {
         new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle("Настройки Rather (применяются сразу)")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeMobileIni(act, "resolution", res == 50 ? 75 : res == 75 ? 100 : 50);
-                    else if (which == 1) writeMobileIni(act, "shadows", (sh + 1) % 4);
-                    else if (which == 2) writeMobileIni(act, "fps", fps == 30 ? 60 : fps == 60 ? 0 : 30);
-                    else if (which == 3) writeMobileIni(act, "buttons", btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 80);
+                    if (which == 0) writeMobileIni(act, "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
+                    else if (which == 1) writeMobileIni(act, "shadows", nextShadow(sh));
+                    else if (which == 2) writeMobileIni(act, "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
+                    else if (which == 3) writeMobileIni(act, "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
                     else if (which == 4) writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
-                    else if (which == 5) writeMobileIni(act, "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
+                    else if (which == 5) writeMobileIni(act, "sensitivity", sens >= 180 ? 60 : sens + 20);
                     else if (which == 6) writeMobileIni(act, "vibration", vib != 0 ? 0 : 1);
                     else if (which == 7) {
-                        int nextCsz = csz >= 150 ? 70 : (csz < 70 ? 100 : csz + 10);
+                        int nextCsz = csz >= 150 ? 70 : csz + 10;
                         writeMobileIni(act, "chatsize", nextCsz);
                         nativeOnChatSizeChanged(nextCsz);
                     }

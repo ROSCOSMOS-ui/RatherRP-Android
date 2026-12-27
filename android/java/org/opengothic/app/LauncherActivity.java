@@ -548,18 +548,11 @@ public final class LauncherActivity extends Activity {
 
     private void writeIniInt(String section, String key, int val) {
         writeIniIntToFile(iniFile(), section, key, val);
-        if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
-            writeIniIntToFile(iniFile(), "MOBILE", "version", 12);
-            writeIniIntToFile(iniFile(), "MOBILE", "background", 1);
-        }
         File cur = WorkDir.current(this);
         File primary = iniFile().getParentFile();
         if (cur != null && primary != null && !cur.equals(primary)) {
             File altIni = new File(cur, "Gothic.ini");
             writeIniIntToFile(altIni, section, key, val);
-            if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
-                writeIniIntToFile(altIni, "MOBILE", "version", 12);
-            }
         }
     }
 
@@ -643,32 +636,64 @@ public final class LauncherActivity extends Activity {
                 .show();
     }
 
+    private static int sanitizeShadow(int v) {
+        if (v == 0 || v == 128 || v == 256 || v == 512 || v == 1024 || v == 2048) return v;
+        if (v == 1) return 256;
+        if (v == 2) return 512;
+        if (v == 3) return 1024;
+        return 256;
+    }
+
+    private static String shadowLabel(int v) {
+        switch (sanitizeShadow(v)) {
+            case 0:    return "Выкл";
+            case 128:  return "Мин. (128)";
+            case 256:  return "Низкие (256)";
+            case 512:  return "Средние (512)";
+            case 1024: return "Высокие (1024)";
+            case 2048: return "Ультра (2048)";
+            default:   return "Низкие (256)";
+        }
+    }
+
+    private static int nextShadow(int v) {
+        switch (sanitizeShadow(v)) {
+            case 0:    return 128;
+            case 128:  return 256;
+            case 256:  return 512;
+            case 512:  return 1024;
+            case 1024: return 2048;
+            default:   return 0;
+        }
+    }
+
     private void showGraphicsSettings() {
-        final int res  = readIniInt("MOBILE", "resolution", 100);
-        final int sh   = readIniInt("MOBILE", "shadows", 1);
-        final int ssao = readIniInt("MOBILE", "effects", 1);
-        final int fps  = readIniInt("MOBILE", "fps", 60);
+        final int rawRes = readIniInt("MOBILE", "resolution", 50);
+        final int res  = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
+        final int sh   = sanitizeShadow(readIniInt("MOBILE", "shadows", 256));
+        final int ssao = readIniInt("MOBILE", "effects", 0);
+        final int rawFps = readIniInt("MOBILE", "fps", 30);
+        final int fps  = (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30;
         final int refl = readIniInt("MOBILE", "reflections", 1);
         final int rain = readIniInt("MOBILE", "rain", 2);
         final int wet  = readIniInt("MOBILE", "wetground", 2);
-        final String[] shNames   = {"Выкл", "Низкие", "Средние", "Высокие"};
         final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
         final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
         final String[] items = {
             "3D-разрешение: " + res + "%",
-            "Тени: " + shNames[Math.max(0, Math.min(3, sh))],
+            "Тени: " + shadowLabel(sh),
             "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
-            "Лимит FPS: " + (fps <= 0 ? "Без лимита" : String.valueOf(fps)),
+            "Лимит FPS: " + fps,
             "Отражения воды: " + (refl != 0 ? "Вкл" : "Выкл"),
             "Дождь: " + rainNames[Math.max(0, Math.min(3, rain))],
             "Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))]
         };
         themedDialog("Настройки графики")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeIniInt("MOBILE", "resolution", res == 50 ? 75 : res == 75 ? 100 : 50);
-                    else if (which == 1) writeIniInt("MOBILE", "shadows", (sh + 1) % 4);
+                    if (which == 0) writeIniInt("MOBILE", "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
+                    else if (which == 1) writeIniInt("MOBILE", "shadows", nextShadow(sh));
                     else if (which == 2) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);
-                    else if (which == 3) writeIniInt("MOBILE", "fps", fps == 30 ? 60 : fps == 60 ? 0 : 30);
+                    else if (which == 3) writeIniInt("MOBILE", "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
                     else if (which == 4) writeIniInt("MOBILE", "reflections", refl != 0 ? 0 : 1);
                     else if (which == 5) writeIniInt("MOBILE", "rain", (rain + 1) % 4);
                     else if (which == 6) writeIniInt("MOBILE", "wetground", (wet + 1) % 3);
@@ -679,15 +704,21 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showControlsSettings() {
-        final int btn   = readIniInt("MOBILE", "buttons", 120);
-        final int opa   = readIniInt("MOBILE", "opacity", 100);
-        final int sens  = readIniInt("MOBILE", "sensitivity", 100);
-        final int vib   = readIniInt("MOBILE", "vibration", 1);
-        final int gui   = readIniInt("MOBILE", "gui", 100);
-        final int dlg   = readIniInt("MOBILE", "dialogsize", 90);
-        final int strf  = readIniInt("MOBILE", "strafe", 1);
-        final int lock  = readIniInt("MOBILE", "autolock", 0);
-        final int csz   = readIniInt("MOBILE", "chatsize", 100);
+        final int rawBtn  = readIniInt("MOBILE", "buttons", 120);
+        final int btn     = (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120;
+        final int rawOpa  = readIniInt("MOBILE", "opacity", 100);
+        final int opa     = (rawOpa >= 20 && rawOpa <= 100) ? rawOpa : 100;
+        final int rawSens = readIniInt("MOBILE", "sensitivity", 100);
+        final int sens    = (rawSens >= 60 && rawSens <= 180) ? rawSens : 100;
+        final int vib     = readIniInt("MOBILE", "vibration", 1);
+        final int rawGui  = readIniInt("MOBILE", "gui", 100);
+        final int gui     = (rawGui >= 60 && rawGui <= 160) ? rawGui : 100;
+        final int rawDlg  = readIniInt("MOBILE", "dialogsize", 90);
+        final int dlg     = (rawDlg >= 50 && rawDlg <= 150) ? rawDlg : 90;
+        final int strf    = readIniInt("MOBILE", "strafe", 1);
+        final int lock    = readIniInt("MOBILE", "autolock", 0);
+        final int rawCsz  = readIniInt("MOBILE", "chatsize", 100);
+        final int csz     = (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100;
         final String[] items = {
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
@@ -701,15 +732,15 @@ public final class LauncherActivity extends Activity {
         };
         themedDialog("Управление и интерфейс")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeIniInt("MOBILE", "buttons", btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 80);
+                    if (which == 0) writeIniInt("MOBILE", "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
                     else if (which == 1) writeIniInt("MOBILE", "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
-                    else if (which == 2) writeIniInt("MOBILE", "sensitivity", sens < 100 ? 100 : sens < 150 ? 150 : sens < 200 ? 200 : 50);
+                    else if (which == 2) writeIniInt("MOBILE", "sensitivity", sens >= 180 ? 60 : sens + 20);
                     else if (which == 3) writeIniInt("MOBILE", "vibration", vib != 0 ? 0 : 1);
-                    else if (which == 4) writeIniInt("MOBILE", "gui", gui < 100 ? 100 : gui < 120 ? 120 : 80);
-                    else if (which == 5) writeIniInt("MOBILE", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : 80);
+                    else if (which == 4) writeIniInt("MOBILE", "gui", gui >= 160 ? 60 : gui + 20);
+                    else if (which == 5) writeIniInt("MOBILE", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : dlg < 130 ? 130 : 70);
                     else if (which == 6) writeIniInt("MOBILE", "strafe", strf != 0 ? 0 : 1);
                     else if (which == 7) writeIniInt("MOBILE", "autolock", lock != 0 ? 0 : 1);
-                    else if (which == 8) writeIniInt("MOBILE", "chatsize", csz >= 150 ? 70 : (csz < 70 ? 100 : csz + 10));
+                    else if (which == 8) writeIniInt("MOBILE", "chatsize", csz >= 150 ? 70 : csz + 10);
                     showControlsSettings();
                 })
                 .setNegativeButton("Назад", (d, w) -> showSettingsDialog())

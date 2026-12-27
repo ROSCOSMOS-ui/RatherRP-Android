@@ -9,6 +9,7 @@
 #include <Tempest/Painter>
 
 #include "gothic.h"
+#include "resources.h"
 #include "camera.h"
 #include <sstream>
 #include <mutex>
@@ -200,9 +201,9 @@ void ModMenu::refresh() {
   {
     auto updates = RatherBridge::drainSettingUpdates();
     if(!updates.empty()) {
+      Resources::device().waitIdle();
       for(const auto& kv : updates)
         Gothic::settingsSetI("MOBILE", kv.first, kv.second);
-      Gothic::settingsSetI("MOBILE", "version", 12);
       Gothic::flushSettings();
       }
   }
