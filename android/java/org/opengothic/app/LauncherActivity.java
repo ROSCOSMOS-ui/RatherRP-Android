@@ -381,13 +381,11 @@ public final class LauncherActivity extends Activity {
     }
 
     private File gameRoot() {
-        return GameRoots.root(this, external, GAME_FOLDER);
+        return GameRoots.of(this, external, GAME_FOLDER);
     }
 
     private static boolean isInstallation(File dir) {
-        return dir != null && new File(dir, "Data").isDirectory()
-                && new File(dir, "_work").isDirectory()
-                && new File(dir, "System").isDirectory();
+        return dir != null && GameRoots.isInstallation(dir);
     }
 
     private void launchGame() {
