@@ -705,7 +705,27 @@ void InventoryMenu::onTakeStuff() {
     }
   else if(state==State::Ransack) {
     if(page.is(&trader->inventory())) {
-      player->addItem(it->clsId(),*trader,itemCount);
+      auto* world = Gothic::inst().world();
+      const size_t      clsId     = it->clsId();
+      const uint32_t    takeCnt   = uint32_t(itemCount);
+      const uint32_t    corpseUid = trader->uid();
+      const auto        pos       = trader->position();
+      const std::string itemInst  = world!=nullptr ? Scripting::game::instanceName(*world, clsId) : std::string();
+      const std::string npcInst   = world!=nullptr ? Scripting::game::instanceName(*world, trader->instanceSymbol()) : std::string();
+      player->addItem(clsId,*trader,itemCount);
+      if(takeCnt>0 && !itemInst.empty() && Scripting::ModHost::inst().hasHandlers("player:corpse_loot")) {
+        Scripting::ModHost::inst().emit("player:corpse_loot", [corpseUid, npcInst, itemInst, takeCnt, pos](JSContext* ctx) {
+          JSValue o = JS_NewObject(ctx);
+          JS_SetPropertyStr(ctx, o, "uid",         JS_NewUint32(ctx, corpseUid));
+          JS_SetPropertyStr(ctx, o, "npcInstance", JS_NewString(ctx, npcInst.c_str()));
+          JS_SetPropertyStr(ctx, o, "instance",    JS_NewString(ctx, itemInst.c_str()));
+          JS_SetPropertyStr(ctx, o, "count",       JS_NewUint32(ctx, takeCnt));
+          JS_SetPropertyStr(ctx, o, "x",           JS_NewFloat64(ctx, double(pos.x)));
+          JS_SetPropertyStr(ctx, o, "y",           JS_NewFloat64(ctx, double(pos.y)));
+          JS_SetPropertyStr(ctx, o, "z",           JS_NewFloat64(ctx, double(pos.z)));
+          return o;
+          });
+        }
       }
     }
   else if(state==State::Equip) {

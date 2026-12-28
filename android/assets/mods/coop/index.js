@@ -1,4 +1,4 @@
-// Rather RP v11 — Клиентский мод (админ-облик /askin, полёт /fly, бессмертие /agm, живые настройки, цветной чат)
+// Rather RP v12 — Клиентский мод (лут трупов, синхронизация смертей НПС/врагов, фикс AI/Лотара, heartbeat-ресинхронизация)
 "use strict";
 
 const { Avatars } = require("./lib/avatars.js");
@@ -38,6 +38,9 @@ let adminSkinTempAdded = false;
 let flyModeActive = false;
 let lastFlyBoost = 0;
 let godModeActive = false;
+let lastServerActivity = 0;
+let lastPingSent = 0;
+let autoReconnectAttempts = 0;
 
 let lastInvMap = new Map();
 let storySymbols = null;
@@ -233,13 +236,13 @@ function applyWorldSnapshot(msg) {
     }
   }
 
-  // Phase 2: Persistent dead NPCs
+  // Phase 2/v12: Persistent dead NPCs ("если умер — то умер")
   knownDeadNpcs.clear();
   if (Array.isArray(msg.dead_npcs) && typeof npcs !== "undefined" && typeof npcs.killAt === "function") {
     for (const d of msg.dead_npcs) {
       if (!d || !d.instance) continue;
       if (d.key) knownDeadNpcs.set(d.key, d);
-      try { npcs.killAt(d.instance, d.x, d.y, d.z, 350); } catch (_) {}
+      try { npcs.killAt(d.instance, d.x, d.y, d.z, 500); } catch (_) {}
     }
   }
 }
@@ -517,6 +520,9 @@ events.on("rather:reconnect", () => {
 events.on("net:connect", (e) => {
   if (e.peer !== peer) return;
   connected = true;
+  lastServerActivity = clock;
+  lastPingSent = clock;
+  autoReconnectAttempts = 0;
   if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
   sendMsg({
     t: "hello",
@@ -524,8 +530,8 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("{#8AB8A8}[Rather RP v10] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
-  env.log("info", "CONNECTED v10 nick=" + getNickname());
+  chatPush("{#8AB8A8}[Rather RP v12] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
+  env.log("info", "CONNECTED v12 nick=" + getNickname());
 });
 
 events.on("net:error", (e) => {
@@ -558,9 +564,11 @@ events.on("net:disconnect", (e) => {
 
 events.on("net:message", (e) => {
   if (e.peer !== peer) return;
+  lastServerActivity = clock;
   let msg;
   try { msg = JSON.parse(e.data); } catch (_) { return; }
   if (!msg || typeof msg.t !== "string") return;
+  if (msg.t === "pong") return;
 
   switch (msg.t) {
     case "welcome": {
@@ -671,10 +679,21 @@ events.on("net:message", (e) => {
       break;
 
     case "npc_death_sync":
-      env.log("info", `[NPC_DEATH_SYNC] ${msg.instance} @ ${msg.x},${msg.y},${msg.z}`);
+      env.log("info", `[NPC_DEATH_SYNC] uid=${msg.uid || 0} ${msg.instance} @ ${msg.x},${msg.y},${msg.z}`);
       if (msg.key) knownDeadNpcs.set(msg.key, msg);
-      if (typeof npcs !== "undefined" && typeof npcs.killAt === "function") {
-        try { npcs.killAt(msg.instance, msg.x, msg.y, msg.z, 350); } catch (_) {}
+      if (typeof npcs !== "undefined") {
+        if (msg.uid && typeof npcs.byId === "function") {
+          try {
+            const targetNpc = npcs.byId(msg.uid);
+            if (targetNpc && targetNpc.valid && !targetNpc.isPlayer && !targetNpc.dead) {
+              targetNpc.setHealth(0);
+              reportedDeadUids.add(msg.uid);
+            }
+          } catch (_) {}
+        }
+        if (typeof npcs.killAt === "function") {
+          try { npcs.killAt(msg.instance, msg.x, msg.y, msg.z, 500); } catch (_) {}
+        }
       }
       break;
 
@@ -997,6 +1016,27 @@ events.on("tick", ({ dt, time }) => {
   if (!connectStarted) connectToServer();
   if (!connected) return;
 
+  // Heartbeat & watchdog: при тихом обрыве связи с сервером — авто-переподключение и ресинхронизация
+  if (clock - lastPingSent >= 4000) {
+    lastPingSent = clock;
+    sendMsg({ t: "ping", ts: clock });
+  }
+  if (lastServerActivity > 0 && clock - lastServerActivity > 14000) {
+    lastServerActivity = clock;
+    if (autoReconnectAttempts < 2) {
+      autoReconnectAttempts++;
+      chatPush("{#E07A72}[Сеть] {#EEF4F2}Нет ответа от сервера — переподключение и ресинхронизация...");
+      reconnectNow();
+      return;
+    } else {
+      clientSync.clear();
+      if (typeof ui !== "undefined" && typeof ui.kick === "function") {
+        ui.kick("Соединение потеряно", "Сервер Rather RP не отвечает. Проверьте подключение и попробуйте снова.");
+      }
+      return;
+    }
+  }
+
   if (pendingSnapshotReq) {
     pendingSnapshotReq = false;
     sendMsg({ t: "req_world_snapshot", world: env.worldName() });
@@ -1272,6 +1312,9 @@ events.on("player:corpse_loot", (e) => {
   const inst = String(e.instance).toUpperCase();
   const cnt = Math.max(1, Math.trunc(Number(e.count) || 1));
   notePickupBudget(inst, cnt);
+  if (lastInvMap instanceof Map) {
+    lastInvMap.set(inst, (lastInvMap.get(inst) || 0) + cnt);
+  }
   env.log("info", `[CORPSE_LOOT] uid=${e.uid || 0} ${inst} x${cnt}`);
   sendMsg({
     t: "corpse_loot",
@@ -1290,18 +1333,19 @@ setInterval(() => {
   if (!connected || !player || !player.valid) return;
   try {
     if (typeof npcs !== "undefined" && typeof npcs.nearby === "function") {
-      const near = npcs.nearby(2500);
+      const near = npcs.nearby(4500);
       if (Array.isArray(near)) {
         for (const n of near) {
-          if (!n || n.isPuppet || n.isPlayer) continue;
+          if (!n || !n.valid || n.puppet || n.isPlayer) continue;
           const uid = n.id;
           if (!uid || reportedDeadUids.has(uid)) continue;
-          if (n.isDead || (typeof n.hp === "number" && n.hp <= 0)) {
+          if (n.dead || (typeof n.health === "number" && n.health <= 0)) {
             reportedDeadUids.add(uid);
             const inst = String(n.instance || "").toUpperCase();
             if (inst) {
               sendMsg({
                 t: "npc_death",
+                uid,
                 instance: inst,
                 x: round(Number(n.x) || 0),
                 y: round(Number(n.y) || 0),
@@ -1314,8 +1358,8 @@ setInterval(() => {
     }
     if (knownDeadNpcs.size > 0 && typeof npcs !== "undefined" && typeof npcs.killAt === "function") {
       for (const d of knownDeadNpcs.values()) {
-        try { npcs.killAt(d.instance, d.x, d.y, d.z, 350); } catch (_) {}
+        try { npcs.killAt(d.instance, d.x, d.y, d.z, 500); } catch (_) {}
       }
     }
   } catch (_) {}
-}, 1500);
+}, 800);

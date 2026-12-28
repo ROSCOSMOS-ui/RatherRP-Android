@@ -11,7 +11,7 @@ const ReleaseRadius = 5200;  // v10: hysteresis prevents puppet/AI tug-of-war
 const Heartbeat    = 600;    // v10: steady heartbeat prevents stale release
 const MoveEpsilon  = 8;      // v10: ignore idle micro-jitter
 const TurnEpsilon  = 4;      // degrees
-const StaleAfter   = 25000;  // v10: prevent premature puppet release & local AI walking back
+const StaleAfter   = 60000;  // v12: prevent premature puppet release & combat teleport-reset
 const TalkGrace    = 3000;   // ms a character is left to its own game after a talk of the player with it
 const AskAgain     = 5000;   // ms before a character that has not come is asked for again
 const ModsRange    = 0x80000000;
@@ -154,6 +154,7 @@ class ClientSync {
         this.asked = new Map();
         this.busy = new Map();
         this.told = new Set();
+        this.spawnedIds = new Set();
         this.mismatch = 0;
         this.made = 0;
     }
@@ -191,11 +192,17 @@ class ClientSync {
                 if (npc.instanceId !== inst) { this.mismatch++; continue; }
                 npc.setPuppet(true);
                 this.told.add(id);
-                p = { npc, follow: new Follower(x, y, z, a), hp, applied: -1, unc: 0, uncApplied: -1, seen: now, look: {} };
+                p = { npc, follow: new Follower(x, y, z, a), hp, applied: -1, unc: 0, uncApplied: -1, seen: now, look: {}, deadLocked: hp <= 0 };
                 p.follow.jump();
                 npc.setPosition(x, y, z);
                 npc.setRotation(a);
                 this.puppets.set(id, p);
+            }
+            if (p.deadLocked || hp <= 0) {
+                p.deadLocked = true;
+                p.hp = 0;
+                p.seen = now;
+                continue;
             }
             p.follow.target(x, y, z, a);
             p.hp   = hp;
@@ -221,7 +228,8 @@ class ClientSync {
             if (!npc) continue;
             this.made++;
             this.told.add(id);
-            this.puppets.set(id, { npc, follow: new Follower(x, y, z, a), hp, applied: -1, unc: 0, uncApplied: -1, seen: now, look: {} });
+            this.spawnedIds.add(id);
+            this.puppets.set(id, { npc, follow: new Follower(x, y, z, a), hp, applied: -1, unc: 0, uncApplied: -1, seen: now, look: {}, deadLocked: hp <= 0 });
         }
     }
 
@@ -243,12 +251,24 @@ class ClientSync {
                 this.puppets.delete(id);
                 continue;
             }
+            if (p.deadLocked || p.hp <= 0 || npc.dead) {
+                p.deadLocked = true;
+                if (!npc.dead || p.applied !== 0) {
+                    try { npc.setHealth(0); } catch (_) {}
+                    p.applied = 0;
+                }
+                if (now - p.seen > StaleAfter) {
+                    this.puppets.delete(id);
+                }
+                continue;
+            }
+
             if (now - p.seen > StaleAfter) {
                 this.release(id);
                 continue;
             }
 
-            if (npc.takeInteraction()) {
+            if (npc.takeInteraction() && npc.talking) {
                 this.busy.set(id, now + TalkGrace);
                 this.release(id);
                 continue;
@@ -292,8 +312,13 @@ class ClientSync {
         const p = this.puppets.get(id);
         this.puppets.delete(id);
         const npc = p ? p.npc : this.env.npcs.byId(id);
-        if (npc && npc.valid && (p || this.told.has(id)))
-            npc.remove();
+        if (this.spawnedIds.has(id)) {
+            this.spawnedIds.delete(id);
+            if (npc && npc.valid) npc.remove();
+        } else if (npc && npc.valid && !npc.dead) {
+            // Never delete built-in story/world NPCs (e.g. Lothar); just release puppet control
+            npc.setPuppet(false);
+        }
         this.told.delete(id);
     }
 
@@ -303,6 +328,7 @@ class ClientSync {
         this.asked.clear();
         this.busy.clear();
         this.told.clear();
+        this.spawnedIds.clear();
     }
 
     forget() {
@@ -310,6 +336,7 @@ class ClientSync {
         this.asked.clear();
         this.busy.clear();
         this.told.clear();
+        this.spawnedIds.clear();
     }
 
     get count() {
