@@ -36,7 +36,12 @@ import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Toast;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -45,6 +50,9 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,23 +66,25 @@ public final class LauncherActivity extends Activity {
     private static final int REQUEST_GPU_DRIVER = 8;
     private static final String GAME_FOLDER = "Gothic2";
     private static final String DEFAULT_SERVER = "127.0.0.1:7777";
+    public  static final String APP_VERSION = "1.3.0";
 
-    // Приглушённая средневековая палитра Rather RP (slate / sage / steel)
-    private static final int COL_BG        = 0xff0b1013;
-    private static final int COL_TEXT      = 0xffeaf1ee;
+    private static final int COL_BG        = 0xff0b0e0f;
+    private static final int COL_TEXT      = 0xffe7eceb;
     private static final int COL_MUTED     = 0xff9ab0ad;
-    private static final int COL_ACCENT    = 0xff82ae9e;
-    private static final int COL_WARN      = 0xffd1867e;
-    private static final int COL_CARD_TOP  = 0xe011181d;
-    private static final int COL_CARD_BOT  = 0xeb0b1014;
-    private static final int COL_CARD_STR  = 0xbb567572;
+    private static final int COL_ACCENT    = 0xff78a88c;
+    private static final int COL_WARN      = 0xffc4a46c;
 
     private SharedPreferences prefs;
     private File external;
-    private EditText nickInput;
-    private TextView folderStatusDot;
-    private TextView folderStatusText;
-    private Button pickFolderBtn;
+    private WebView webView;
+    private volatile String currentNick = "Player";
+    private volatile boolean serverOnline = false;
+    private volatile int serverPlayers = 0;
+    private volatile int serverMaxPlayers = 100;
+    private volatile String serverVersion = "";
+    private volatile boolean serverMaintenance = false;
+    private volatile String serverUpdateMessage = "";
+    private volatile boolean statusFetchInFlight = false;
     private boolean waitingForFolderPermission;
     private boolean askedAboutExit;
 
@@ -87,6 +97,8 @@ public final class LauncherActivity extends Activity {
             return;
         }
         prefs = getSharedPreferences(SteamBridge.PREFS, MODE_PRIVATE);
+        String saved = sanitizeNick(prefs.getString("rather_nick", ""));
+        currentNick = saved.isEmpty() ? "Player" : saved;
         SystemUi.hideBars(this);
         setContentView(buildUi());
         WorkDir.prepare(this);
@@ -101,6 +113,7 @@ public final class LauncherActivity extends Activity {
         if (external == null) return;
         WorkDir.prepare(this);
         refreshStatus();
+        fetchServerStatusAsync();
         if (waitingForFolderPermission && hasStorageAccess()) {
             waitingForFolderPermission = false;
             showFolderPicker();
@@ -114,9 +127,18 @@ public final class LauncherActivity extends Activity {
         saveCurrentNick();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            try { webView.destroy(); } catch (Throwable ignored) {}
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
     private void saveCurrentNick() {
-        if (nickInput == null || prefs == null) return;
-        String nick = sanitizeNick(nickInput.getText().toString());
+        if (prefs == null) return;
+        String nick = sanitizeNick(currentNick);
         if (!nick.isEmpty()) {
             prefs.edit().putString("rather_nick", nick).apply();
         }
@@ -133,251 +155,180 @@ public final class LauncherActivity extends Activity {
         return Math.round(value * getResources().getDisplayMetrics().density);
     }
 
-    private GradientDrawable cardBg(int topCol, int botCol, int strokeCol, int strokeDp, int radDp) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {topCol, botCol});
-        g.setStroke(dp(strokeDp), strokeCol);
-        g.setCornerRadius(dp(radDp));
-        return g;
-    }
-
-    private RippleDrawable btnBg(int topCol, int botCol, int strokeCol, int radDp) {
-        GradientDrawable g = cardBg(topCol, botCol, strokeCol, 1, radDp);
-        return new RippleDrawable(ColorStateList.valueOf(0x40b8ddd2), g, null);
-    }
-
-    private void attachPressAnim(View v) {
-        v.setOnTouchListener((view, ev) -> {
-            if (ev.getAction() == MotionEvent.ACTION_DOWN) {
-                view.animate().scaleX(0.965f).scaleY(0.965f).setDuration(80).start();
-            } else if (ev.getAction() == MotionEvent.ACTION_UP || ev.getAction() == MotionEvent.ACTION_CANCEL) {
-                view.animate().scaleX(1f).scaleY(1f).setDuration(135).start();
-            }
-            return false;
-        });
-    }
-
-    private Bitmap loadBackgroundBitmap() {
-        String[] candidates = {"rather_bg.jpg", "launcher-assets/rather_bg.jpg"};
-        for (String path : candidates) {
-            try (InputStream in = getAssets().open(path)) {
-                Bitmap b = BitmapFactory.decodeStream(in);
-                if (b != null) return b;
-            } catch (IOException ignored) {}
-        }
-        return null;
-    }
-
     private View buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(COL_BG);
 
-        // 1. Полноэкранный фон (104323.jpg) с аккуратным center-crop
-        final ImageView bg = new ImageView(this);
-        bg.setScaleType(ImageView.ScaleType.MATRIX);
-        final Bitmap bgBmp = loadBackgroundBitmap();
-        if (bgBmp != null) {
-            bg.setImageBitmap(bgBmp);
-            bg.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or_, ob) -> {
-                int vw = r - l, vh = b - t;
-                if (vw <= 0 || vh <= 0) return;
-                float bw = bgBmp.getWidth(), bh = bgBmp.getHeight();
-                float scale = Math.max(vw / bw, vh / bh);
-                float dx = (vw - bw * scale) * 0.5f;
-                float dy = (vh - bh * scale) * 0.42f;
-                Matrix mat = new Matrix();
-                mat.setScale(scale, scale);
-                mat.postTranslate(dx, dy);
-                bg.setImageMatrix(mat);
-            });
-        }
-        root.addView(bg, new FrameLayout.LayoutParams(-1, -1));
+        webView = new WebView(this);
+        webView.setBackgroundColor(COL_BG);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
 
-        // 2. Атмосферная виньетка (левая сторона дышит, правая и нижняя подсвечивают UI)
-        View shade = new View(this);
-        shade.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[] {0x42090e11, 0x260b1216, 0xaa090e12}));
-        root.addView(shade, new FrameLayout.LayoutParams(-1, -1));
+        WebSettings ws = webView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setAllowFileAccess(true);
+        ws.setAllowFileAccessFromFileURLs(true);
+        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+        ws.setBuiltInZoomControls(false);
+        ws.setDisplayZoomControls(false);
 
-        View bottomShade = new View(this);
-        bottomShade.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[] {0x22080d10, 0x00080d10, 0x88070b0e}));
-        root.addView(bottomShade, new FrameLayout.LayoutParams(-1, -1));
-
-        // 3. Верхний левый бейдж бренда RATHER
-        LinearLayout brand = new LinearLayout(this);
-        brand.setOrientation(LinearLayout.VERTICAL);
-        brand.setPadding(dp(16), dp(10), dp(18), dp(10));
-        brand.setBackground(cardBg(0x990e1519, 0xb3090e12, 0x66567572, 1, 14));
-        brand.setElevation(dp(4));
-
-        TextView brandTitle = new TextView(this);
-        brandTitle.setText("RATHER");
-        brandTitle.setTextSize(22);
-        brandTitle.setLetterSpacing(0.18f);
-        brandTitle.setTypeface(loadFont(true));
-        brandTitle.setTextColor(COL_TEXT);
-        brand.addView(brandTitle);
-
-        TextView brandSub = new TextView(this);
-        brandSub.setText("GOTHIC II · ROLEPLAY");
-        brandSub.setTextSize(10);
-        brandSub.setLetterSpacing(0.22f);
-        brandSub.setTextColor(COL_ACCENT);
-        brand.addView(brandSub);
-
-        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        bp.setMargins(dp(22), dp(18), 0, 0);
-        root.addView(brand, bp);
-
-        // 4. Верхняя правая кнопка «Настройки»
-        Button settingsBtn = new Button(this);
-        settingsBtn.setText("⚙  Настройки");
-        settingsBtn.setTextSize(13.5f);
-        settingsBtn.setTextColor(COL_TEXT);
-        settingsBtn.setAllCaps(false);
-        settingsBtn.setLetterSpacing(0.03f);
-        settingsBtn.setBackground(btnBg(0xd41c282e, 0xe011191e, 0xaa5c7d7c, 14));
-        settingsBtn.setPadding(dp(18), dp(9), dp(18), dp(9));
-        settingsBtn.setMinHeight(0);
-        settingsBtn.setMinimumHeight(0);
-        settingsBtn.setElevation(dp(6));
-        attachPressAnim(settingsBtn);
-        settingsBtn.setOnClickListener(v -> showSettingsDialog());
-
-        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
-        sp.setMargins(0, dp(18), dp(22), 0);
-        root.addView(settingsBtn, sp);
-
-        // 5. Правая нижняя стеклянная карточка входа
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(20), dp(16), dp(20), dp(16));
-        card.setBackground(cardBg(COL_CARD_TOP, COL_CARD_BOT, COL_CARD_STR, 1, 18));
-        card.setElevation(dp(10));
-
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(dp(330), -2, Gravity.BOTTOM | Gravity.END);
-        cp.setMargins(0, 0, dp(22), dp(18));
-        root.addView(card, cp);
-
-        card.setAlpha(0f);
-        card.setTranslationY(dp(20));
-        card.animate().alpha(1f).translationY(0f).setDuration(320).start();
-
-        // Подпись поля никнейма
-        TextView nickLabel = new TextView(this);
-        nickLabel.setText("ИМЯ ПЕРСОНАЖА");
-        nickLabel.setTextSize(10.5f);
-        nickLabel.setLetterSpacing(0.14f);
-        nickLabel.setTypeface(loadFont(true));
-        nickLabel.setTextColor(COL_MUTED);
-        card.addView(nickLabel);
-
-        // Поле ввода никнейма с автосохранением
-        nickInput = new EditText(this);
-        nickInput.setSingleLine(true);
-        nickInput.setHint("Введи свой никнейм...");
-        nickInput.setTextSize(17.5f);
-        nickInput.setTypeface(loadFont(false));
-        nickInput.setTextColor(COL_TEXT);
-        nickInput.setHintTextColor(0xff677d7b);
-        nickInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(28) });
-        String savedNick = prefs.getString("rather_nick", "");
-        if (!savedNick.isEmpty() && !"Player".equals(savedNick)) {
-            nickInput.setText(savedNick);
-        } else if ("Player".equals(savedNick)) {
-            nickInput.setText("Player");
-        }
-        nickInput.setBackground(cardBg(0xcc090e11, 0xcc070b0d, 0xaa4d6b69, 1, 12));
-        nickInput.setPadding(dp(14), dp(10), dp(14), dp(10));
-        nickInput.setOnFocusChangeListener((v, hasFocus) -> {
-            v.setBackground(cardBg(
-                    0xd90a1014, 0xd9070c0f,
-                    hasFocus ? 0xff82ae9e : 0xaa4d6b69,
-                    1, 12));
-            if (!hasFocus) saveCurrentNick();
-        });
-        nickInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                String clean = sanitizeNick(s.toString());
-                if (!clean.isEmpty()) {
-                    prefs.edit().putString("rather_nick", clean).apply();
-                }
+        webView.addJavascriptInterface(new LauncherJsBridge(), "RatherLauncher");
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                pushInitToWeb();
+                fetchServerStatusAsync();
             }
         });
-        LinearLayout.LayoutParams nickLp = new LinearLayout.LayoutParams(-1, -2);
-        nickLp.setMargins(0, dp(6), 0, dp(10));
-        card.addView(nickInput, nickLp);
+        webView.loadUrl("file:///android_asset/launcher/index.html");
 
-        // Строка статуса папки Gothic II
-        LinearLayout statusRow = new LinearLayout(this);
-        statusRow.setOrientation(LinearLayout.HORIZONTAL);
-        statusRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(-1, -2);
-        srLp.setMargins(0, 0, 0, dp(10));
-        card.addView(statusRow, srLp);
-
-        folderStatusDot = new TextView(this);
-        folderStatusDot.setText("● ");
-        folderStatusDot.setTextSize(11);
-        statusRow.addView(folderStatusDot);
-
-        folderStatusText = new TextView(this);
-        folderStatusText.setTextSize(12);
-        folderStatusText.setTextColor(COL_MUTED);
-        statusRow.addView(folderStatusText);
-
-        // Кнопка выбора папки (показывается, если папка не указана)
-        pickFolderBtn = new Button(this);
-        pickFolderBtn.setText("Выбрать папку Gothic II");
-        pickFolderBtn.setTextSize(13.5f);
-        pickFolderBtn.setTextColor(COL_TEXT);
-        pickFolderBtn.setAllCaps(false);
-        pickFolderBtn.setBackground(btnBg(0xdd273b40, 0xdd18262b, 0xff5f8689, 12));
-        pickFolderBtn.setPadding(dp(14), dp(9), dp(14), dp(9));
-        pickFolderBtn.setMinHeight(0);
-        pickFolderBtn.setMinimumHeight(0);
-        attachPressAnim(pickFolderBtn);
-        pickFolderBtn.setOnClickListener(v -> pickFolder());
-        LinearLayout.LayoutParams pfLp = new LinearLayout.LayoutParams(-1, -2);
-        pfLp.setMargins(0, 0, 0, dp(10));
-        card.addView(pickFolderBtn, pfLp);
-
-        // Главная кнопка «ИГРАТЬ»
-        Button playBtn = new Button(this);
-        playBtn.setText("ИГРАТЬ");
-        playBtn.setTextSize(16);
-        playBtn.setLetterSpacing(0.12f);
-        playBtn.setTextColor(0xfff4faf7);
-        playBtn.setTypeface(loadFont(true));
-        playBtn.setBackground(btnBg(0xff4e7a6d, 0xff315249, 0xff8cb8aa, 13));
-        playBtn.setPadding(dp(18), dp(12), dp(18), dp(12));
-        playBtn.setMinHeight(0);
-        playBtn.setMinimumHeight(0);
-        playBtn.setElevation(dp(6));
-        attachPressAnim(playBtn);
-        playBtn.setOnClickListener(v -> launchGame());
-        card.addView(playBtn, new LinearLayout.LayoutParams(-1, -2));
-
+        root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
         return root;
     }
 
+    private String buildInitJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("clientVersion", APP_VERSION);
+            o.put("nick", currentNick);
+            o.put("folderReady", isInstallation(gameRoot()));
+            return o.toString();
+        } catch (Throwable ignored) {
+            return "{}";
+        }
+    }
+
+    private String buildServerStatusJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("online", serverOnline);
+            o.put("players", serverPlayers);
+            o.put("maxPlayers", serverMaxPlayers);
+            o.put("serverVersion", serverVersion);
+            o.put("maintenance", serverMaintenance);
+            o.put("updateMessage", serverUpdateMessage);
+            return o.toString();
+        } catch (Throwable ignored) {
+            return "{\"online\":false}";
+        }
+    }
+
+    private void pushInitToWeb() {
+        final WebView wv = webView;
+        if (wv == null) return;
+        final String js = "window.RatherUI && window.RatherUI.applyInit(" + JSONObject.quote(buildInitJson()) + ");";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void pushServerStatusToWeb() {
+        final WebView wv = webView;
+        if (wv == null) return;
+        final String js = "window.RatherUI && window.RatherUI.applyServerStatus(" + JSONObject.quote(buildServerStatusJson()) + ");";
+        runOnUiThread(() -> {
+            if (webView != null) webView.evaluateJavascript(js, null);
+        });
+    }
+
     private void refreshStatus() {
-        if (folderStatusText == null || pickFolderBtn == null || external == null) return;
-        boolean ok = isInstallation(gameRoot());
-        if (ok) {
-            folderStatusDot.setTextColor(COL_ACCENT);
-            folderStatusText.setText("Gothic II готова к запуску");
-            folderStatusText.setTextColor(0xffb4ccc4);
-            pickFolderBtn.setVisibility(View.GONE);
-        } else {
-            folderStatusDot.setTextColor(COL_WARN);
-            folderStatusText.setText("Папка Gothic II не выбрана");
-            folderStatusText.setTextColor(COL_WARN);
-            pickFolderBtn.setVisibility(View.VISIBLE);
+        if (external == null) return;
+        pushInitToWeb();
+    }
+
+    private void fetchServerStatusAsync() {
+        if (prefs == null || statusFetchInFlight) return;
+        statusFetchInFlight = true;
+        final String srv = prefs.getString("rather_server", DEFAULT_SERVER).trim();
+        new Thread(() -> {
+            String host = srv.isEmpty() ? DEFAULT_SERVER : srv;
+            int port = 7777;
+            int colon = host.lastIndexOf(':');
+            if (colon > 0 && colon < host.length() - 1) {
+                try { port = Integer.parseInt(host.substring(colon + 1).trim()); } catch (NumberFormatException ignored) {}
+                host = host.substring(0, colon).trim();
+            }
+            boolean ok = false;
+            int players = 0;
+            int maxP = 100;
+            String sVer = "";
+            boolean maint = false;
+            String updMsg = "";
+            Socket sock = null;
+            try {
+                sock = new Socket();
+                sock.connect(new InetSocketAddress(host, port), 2200);
+                sock.setSoTimeout(2200);
+                OutputStream out = sock.getOutputStream();
+                out.write("{\"t\":\"status_req\"}\n".getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                BufferedReader br = new BufferedReader(new InputStreamReader(sock.getInputStream(), StandardCharsets.UTF_8));
+                String line = br.readLine();
+                if (line != null && !line.trim().isEmpty()) {
+                    JSONObject res = new JSONObject(line.trim());
+                    if ("status_res".equals(res.optString("t"))) {
+                        ok = true;
+                        players = res.optInt("online", 0);
+                        maxP = res.optInt("maxPlayers", 100);
+                        sVer = res.optString("appVersion", "").trim();
+                        maint = res.optBoolean("maintenance", false);
+                        updMsg = res.optString("updateMessage", "");
+                    }
+                }
+            } catch (Throwable ignored) {
+                ok = false;
+            } finally {
+                if (sock != null) {
+                    try { sock.close(); } catch (Throwable ignored) {}
+                }
+            }
+            serverOnline = ok;
+            serverPlayers = players;
+            serverMaxPlayers = maxP;
+            serverVersion = sVer;
+            serverMaintenance = maint;
+            serverUpdateMessage = updMsg;
+            statusFetchInFlight = false;
+            pushServerStatusToWeb();
+        }, "RatherStatusProbe").start();
+    }
+
+    private final class LauncherJsBridge {
+        @JavascriptInterface
+        public String getInitialState() {
+            return buildInitJson();
+        }
+
+        @JavascriptInterface
+        public void setNick(String raw) {
+            String clean = sanitizeNick(raw);
+            currentNick = clean;
+            if (prefs != null && !clean.isEmpty()) {
+                prefs.edit().putString("rather_nick", clean).apply();
+            }
+        }
+
+        @JavascriptInterface
+        public void pickFolder() {
+            runOnUiThread(LauncherActivity.this::pickFolder);
+        }
+
+        @JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(LauncherActivity.this::showSettingsDialog);
+        }
+
+        @JavascriptInterface
+        public void refreshStatus() {
+            fetchServerStatusAsync();
+        }
+
+        @JavascriptInterface
+        public void play(String rawNick) {
+            runOnUiThread(() -> launchGame(rawNick));
         }
     }
 
@@ -389,11 +340,29 @@ public final class LauncherActivity extends Activity {
         return dir != null && GameRoots.isInstallation(dir);
     }
 
-    private void launchGame() {
-        String nick = sanitizeNick(nickInput != null ? nickInput.getText().toString() : "");
+    private void launchGame(String rawNick) {
+        String nick = sanitizeNick(rawNick != null ? rawNick : currentNick);
         if (nick.isEmpty()) {
             Toast.makeText(this, "Введи никнейм перед входом", Toast.LENGTH_SHORT).show();
-            if (nickInput != null) nickInput.requestFocus();
+            return;
+        }
+        currentNick = nick;
+
+        if (serverOnline && serverMaintenance) {
+            themedDialog("Технические работы")
+                    .setMessage("На сервере Rather RP сейчас идут технические работы. Попробуйте зайти позже.")
+                    .setPositiveButton("Ок", null)
+                    .show();
+            return;
+        }
+        if (serverOnline && !serverVersion.isEmpty() && !APP_VERSION.equals(serverVersion)) {
+            String msg = !serverUpdateMessage.isEmpty()
+                    ? serverUpdateMessage + "\n\nВаша версия: " + APP_VERSION + "\nАктуальная версия: " + serverVersion
+                    : "Требуется обновление приложения Rather RP.\n\nВаша версия: " + APP_VERSION + "\nАктуальная версия: " + serverVersion;
+            themedDialog("Требуется обновление")
+                    .setMessage(msg)
+                    .setPositiveButton("Понятно", null)
+                    .show();
             return;
         }
         String srv = prefs.getString("rather_server", DEFAULT_SERVER).trim();
@@ -472,7 +441,8 @@ public final class LauncherActivity extends Activity {
                 + "\"server_ip\":\"" + jsonEsc(fullSrv) + "\","
                 + "\"nick\":\"" + jsonEsc(nick) + "\","
                 + "\"host\":\"" + jsonEsc(host) + "\","
-                + "\"port\":" + port + "}\n"
+                + "\"port\":" + port + ","
+                + "\"app_version\":\"" + jsonEsc(APP_VERSION) + "\"}\n"
         ).getBytes(StandardCharsets.UTF_8);
 
         File[] targets = {
@@ -773,6 +743,7 @@ public final class LauncherActivity extends Activity {
                     String srv = input.getText().toString().trim();
                     if (!srv.isEmpty()) {
                         prefs.edit().putString("rather_server", srv).apply();
+                        fetchServerStatusAsync();
                     }
                 })
                 .setNegativeButton("Отмена", null)

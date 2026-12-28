@@ -524,9 +524,17 @@ events.on("net:connect", (e) => {
   lastPingSent = clock;
   autoReconnectAttempts = 0;
   if (connectTimeout) { clearTimeout(connectTimeout); connectTimeout = null; }
+  let appVer = "1.3.0";
+  try {
+    if (typeof storage !== "undefined" && typeof storage.get === "function") {
+      const sv = storage.get("app_version");
+      if (typeof sv === "string" && sv.trim()) appVer = sv.trim();
+    }
+  } catch (_) {}
   sendMsg({
     t: "hello",
     v: Version,
+    appVersion: appVer,
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
