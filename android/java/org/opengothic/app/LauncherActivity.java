@@ -5,7 +5,10 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.AssetFileDescriptor;
 import android.content.res.ColorStateList;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -85,6 +88,9 @@ public final class LauncherActivity extends Activity {
     private volatile boolean serverMaintenance = false;
     private volatile String serverUpdateMessage = "";
     private volatile boolean statusFetchInFlight = false;
+    private MediaPlayer bgmPlayer;
+    private boolean bgmMuted = false;
+    private long lastPlayClickMs = 0L;
     private boolean waitingForFolderPermission;
     private boolean askedAboutExit;
 
@@ -99,6 +105,7 @@ public final class LauncherActivity extends Activity {
         prefs = getSharedPreferences(SteamBridge.PREFS, MODE_PRIVATE);
         String saved = sanitizeNick(prefs.getString("rather_nick", ""));
         currentNick = saved.isEmpty() ? "Player" : saved;
+        bgmMuted = prefs.getBoolean("rather_bgm_muted", false);
         SystemUi.hideBars(this);
         setContentView(buildUi());
         WorkDir.prepare(this);
@@ -114,6 +121,7 @@ public final class LauncherActivity extends Activity {
         WorkDir.prepare(this);
         refreshStatus();
         fetchServerStatusAsync();
+        startBgmIfAllowed();
         if (waitingForFolderPermission && hasStorageAccess()) {
             waitingForFolderPermission = false;
             showFolderPicker();
@@ -125,10 +133,12 @@ public final class LauncherActivity extends Activity {
     protected void onPause() {
         super.onPause();
         saveCurrentNick();
+        pauseBgm();
     }
 
     @Override
     protected void onDestroy() {
+        releaseBgm();
         if (webView != null) {
             try { webView.destroy(); } catch (Throwable ignored) {}
             webView = null;
@@ -173,6 +183,7 @@ public final class LauncherActivity extends Activity {
         ws.setCacheMode(WebSettings.LOAD_DEFAULT);
         ws.setBuiltInZoomControls(false);
         ws.setDisplayZoomControls(false);
+        ws.setTextZoom(100);
 
         webView.addJavascriptInterface(new LauncherJsBridge(), "RatherLauncher");
         webView.setWebViewClient(new WebViewClient() {
@@ -195,6 +206,7 @@ public final class LauncherActivity extends Activity {
             o.put("clientVersion", APP_VERSION);
             o.put("nick", currentNick);
             o.put("folderReady", isInstallation(gameRoot()));
+            o.put("bgmMuted", bgmMuted);
             return o.toString();
         } catch (Throwable ignored) {
             return "{}";
@@ -330,6 +342,84 @@ public final class LauncherActivity extends Activity {
         public void play(String rawNick) {
             runOnUiThread(() -> launchGame(rawNick));
         }
+
+        @JavascriptInterface
+        public boolean toggleMusic() {
+            bgmMuted = !bgmMuted;
+            if (prefs != null) {
+                prefs.edit().putBoolean("rather_bgm_muted", bgmMuted).apply();
+            }
+            runOnUiThread(() -> {
+                if (bgmMuted) pauseBgm();
+                else startBgmIfAllowed();
+            });
+            return bgmMuted;
+        }
+    }
+
+    private void startBgmIfAllowed() {
+        if (bgmMuted) return;
+        try {
+            if (bgmPlayer != null) {
+                if (!bgmPlayer.isPlaying()) {
+                    bgmPlayer.start();
+                }
+                return;
+            }
+            MediaPlayer mp = new MediaPlayer();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build());
+            }
+            boolean loaded = false;
+            try (AssetFileDescriptor afd = getAssets().openFd("launcher/assets/bgm.ogg")) {
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                loaded = true;
+            } catch (Throwable ignored) {}
+
+            if (!loaded) {
+                File cached = new File(getCacheDir(), "rather_launcher_bgm.ogg");
+                if (!cached.exists() || cached.length() < 1024) {
+                    try (InputStream in = getAssets().open("launcher/assets/bgm.ogg");
+                         FileOutputStream out = new FileOutputStream(cached)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                }
+                mp.setDataSource(cached.getAbsolutePath());
+            }
+
+            mp.setLooping(true);
+            mp.setVolume(0.32f, 0.32f);
+            mp.setOnPreparedListener(player -> {
+                if (!bgmMuted && !isFinishing()) {
+                    try { player.start(); } catch (Throwable ignored) {}
+                }
+            });
+            mp.prepareAsync();
+            bgmPlayer = mp;
+        } catch (Throwable ignored) {
+            releaseBgm();
+        }
+    }
+
+    private void pauseBgm() {
+        if (bgmPlayer != null) {
+            try {
+                if (bgmPlayer.isPlaying()) bgmPlayer.pause();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void releaseBgm() {
+        if (bgmPlayer != null) {
+            try { bgmPlayer.stop(); } catch (Throwable ignored) {}
+            try { bgmPlayer.release(); } catch (Throwable ignored) {}
+            bgmPlayer = null;
+        }
     }
 
     private File gameRoot() {
@@ -341,6 +431,9 @@ public final class LauncherActivity extends Activity {
     }
 
     private void launchGame(String rawNick) {
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastPlayClickMs < 1200L) return;
+        lastPlayClickMs = nowMs;
         String nick = sanitizeNick(rawNick != null ? rawNick : currentNick);
         if (nick.isEmpty()) {
             Toast.makeText(this, "Введи никнейм перед входом", Toast.LENGTH_SHORT).show();
@@ -409,6 +502,7 @@ public final class LauncherActivity extends Activity {
         gameIntent.putExtra("rather_nick", nick);
         gameIntent.putExtra("rather_server", srv);
         gameIntent.putExtra("rather_ini_path", activeIni.getAbsolutePath());
+        pauseBgm();
         startActivity(gameIntent);
     }
 

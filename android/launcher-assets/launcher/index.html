@@ -6,128 +6,148 @@
   <title>Rather RP</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Infant:wght@500;600;700&family=Inter:wght@400;500;600&family=Material+Symbols+Outlined:wght,FILL,GRAD@400,0,0&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Infant:wght@400;500;600;700&family=Inter:wght@300;400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body class="is-loading">
-
-  <!-- Тёмный экран интро с логотипом -->
+<body>
+  <!-- Интро: тёмный экран -> логотип -> растворение -->
   <div id="intro-overlay" class="intro-overlay" aria-hidden="true">
-    <div class="intro-logo-wrap">
+    <div class="intro-inner">
       <img id="intro-logo" class="intro-logo" src="assets/logo.webp" alt="Rather">
     </div>
   </div>
 
-  <!-- Сцена лаунчера -->
-  <div id="scene" class="scene">
-    <!-- Случайный фон bg1-3 -->
-    <div id="bg-layer" class="bg-layer" aria-hidden="true"></div>
+  <!-- Общая сцена (фон + атмосферный пепел + виньетка) -->
+  <div class="stage" aria-hidden="true">
+    <img id="bg-image" class="bg-image" alt="">
+    <canvas id="ash-canvas" class="ash-canvas"></canvas>
+    <div class="stage-scrim"></div>
+    <div class="stage-vignette"></div>
+  </div>
 
-    <!-- Атмосферное затемнение + мягкая тень за персонажем (под белую обводку) -->
-    <div class="bg-vignette" aria-hidden="true"></div>
-    <div class="char-backdrop" aria-hidden="true"></div>
+  <!-- Обязательный выбор папки Gothic II до входа в главное меню -->
+  <section id="folder-gate" class="folder-gate" aria-label="Выбор папки Gothic II" hidden>
+    <div class="gate-frame">
+      <div class="ornament-rule" aria-hidden="true">
+        <span class="rule-line"></span>
+        <span class="rule-diamond"></span>
+        <span class="rule-line"></span>
+      </div>
 
-    <!-- Случайный персонаж fr1-3 с плавным GTA IV эффектом глубины -->
-    <div class="char-stage" aria-hidden="true">
-      <img id="char-img" class="char-img" alt="">
+      <p class="gate-eyebrow">RATHER RP</p>
+      <h1 class="gate-title">ПУТЬ К ХОРИНИСУ</h1>
+      <p class="gate-desc">Укажите папку с установленной Gothic II, чтобы открыть лаунчер.</p>
+
+      <button id="gate-folder-btn" class="skyrim-primary gate-btn" type="button">
+        <span class="ornament-rule ornament-rule--sm" aria-hidden="true">
+          <span class="rule-line"></span>
+          <span class="rule-diamond"></span>
+          <span class="rule-line"></span>
+        </span>
+        <span class="skyrim-primary-text">ВЫБРАТЬ ПАПКУ GOTHIC II</span>
+        <span class="ornament-rule ornament-rule--sm" aria-hidden="true">
+          <span class="rule-line"></span>
+          <span class="rule-diamond"></span>
+          <span class="rule-line"></span>
+        </span>
+      </button>
+    </div>
+  </section>
+
+  <!-- Главное меню -->
+  <main id="app" class="app" aria-hidden="true">
+    <!-- Персонаж слева (по пояс, плавное движение как в GTA IV) -->
+    <div class="character-stage" aria-hidden="true">
+      <div class="character-backdrop"></div>
+      <img id="char-image" class="character-image" alt="">
     </div>
 
-    <!-- Основная сетка интерфейса -->
-    <main class="shell">
-      <!-- Левая колонка: бренд, версии и статус сервера -->
-      <section class="brand-col">
-        <header class="brand-head">
-          <h1 class="brand-title">RATHER</h1>
-          <div class="version-line num" id="version-line">
-            <span id="client-ver">Клиент 1.3.0</span>
-            <span class="sep" aria-hidden="true">·</span>
-            <span id="server-ver">Сервер …</span>
-          </div>
-        </header>
+    <!-- Верхний левый угол: название, версии, минималистичный статус -->
+    <header class="brand-block">
+      <h1 class="brand-title">RATHER</h1>
+      <div class="brand-rule" aria-hidden="true"></div>
 
-        <div class="server-pill" id="server-pill" role="status" aria-live="polite">
-          <span class="status-dot" id="server-dot" aria-hidden="true"></span>
-          <span class="server-pill-text num" id="server-status-text">Проверка сервера…</span>
-          <button type="button" class="icon-btn" id="btn-refresh" title="Обновить статус" aria-label="Обновить статус сервера">
-            <span class="icon-slot" aria-hidden="true">
-              <span class="material-symbols-outlined">refresh</span>
-              <svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
-              </svg>
-            </span>
-          </button>
+      <div class="meta-line">
+        <span id="client-ver">v1.3.0</span>
+        <span id="server-ver-sep" class="meta-sep" hidden>·</span>
+        <span id="server-ver" hidden>СЕРВЕР v1.3.0</span>
+      </div>
+
+      <div class="status-row">
+        <span id="status-text" class="status-text">ПОДКЛЮЧЕНИЕ К СЕРВЕРУ</span>
+        <button id="refresh-btn" class="ghost-icon-btn" type="button" aria-label="Обновить статус сервера" title="Обновить статус">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+        </button>
+        <button id="audio-btn" class="ghost-icon-btn" type="button" aria-label="Музыка" title="Музыка">
+          <svg id="icon-audio-on" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <svg id="icon-audio-off" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="23" y1="9" x2="17" y2="15"/>
+            <line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Правая колонка в духе Skyrim (без коробок и табличек) -->
+    <aside class="menu-rail" aria-label="Меню лаунчера">
+      <div class="rail-divider" aria-hidden="true"></div>
+
+      <div class="menu-stack">
+        <!-- Имя персонажа -->
+        <div class="nick-block">
+          <label class="field-label" for="nick-input">ИМЯ ПЕРСОНАЖА</label>
+          <input
+            id="nick-input"
+            class="nick-input"
+            type="text"
+            maxlength="28"
+            autocomplete="off"
+            autocorrect="off"
+            spellcheck="false"
+            placeholder="Безымянный"
+          >
         </div>
-      </section>
 
-      <!-- Правая колонка: управление, ник, папка, настройки, вход -->
-      <section class="panel-col">
-        <div class="panel">
-          <div class="panel-top">
-            <div class="panel-heading">Вход в игру</div>
-            <button type="button" class="btn-ghost" id="btn-settings">
-              <span class="icon-slot" aria-hidden="true">
-                <span class="material-symbols-outlined">settings</span>
-                <svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-                </svg>
-              </span>
-              <span>Настройки</span>
-            </button>
-          </div>
+        <!-- Строгое текстовое уведомление при несовпадении версии / техработах -->
+        <div id="notice-line" class="notice-line" hidden></div>
 
-          <div class="field-group">
-            <label class="field-label" for="nick-input">Имя персонажа</label>
-            <div class="input-wrap">
-              <span class="icon-slot input-icon" aria-hidden="true">
-                <span class="material-symbols-outlined">person</span>
-                <svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
-                </svg>
-              </span>
-              <input id="nick-input" class="text-input" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="Введите никнейм">
-            </div>
-          </div>
+        <!-- Главная кнопка входа -->
+        <button id="play-btn" class="skyrim-primary" type="button">
+          <span class="ornament-rule ornament-rule--sm" aria-hidden="true">
+            <span class="rule-line"></span>
+            <span class="rule-diamond"></span>
+            <span class="rule-line"></span>
+          </span>
+          <span id="play-btn-text" class="skyrim-primary-text">ИГРАТЬ</span>
+          <span class="ornament-rule ornament-rule--sm" aria-hidden="true">
+            <span class="rule-line"></span>
+            <span class="rule-diamond"></span>
+            <span class="rule-line"></span>
+          </span>
+        </button>
 
-          <div class="folder-box">
-            <div class="folder-meta">
-              <span class="status-dot" id="folder-dot" aria-hidden="true"></span>
-              <span class="folder-text" id="folder-text">Проверка папки Gothic II…</span>
-            </div>
-            <button type="button" class="btn-secondary" id="btn-folder">
-              <span class="icon-slot" aria-hidden="true">
-                <span class="material-symbols-outlined">folder_open</span>
-                <svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-                </svg>
-              </span>
-              <span>Выбрать папку Gothic II</span>
-            </button>
-          </div>
-
-          <!-- Уведомление при несовпадении версий или недоступности сервера -->
-          <div id="alert-box" class="alert-box hidden" role="alert">
-            <span class="icon-slot alert-icon" aria-hidden="true">
-              <span class="material-symbols-outlined">info</span>
-              <svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
-              </svg>
-            </span>
-            <span id="alert-text" class="alert-text"></span>
-          </div>
-
-          <button type="button" class="btn-play" id="btn-play">
-            <span class="icon-slot" aria-hidden="true">
-              <span class="material-symbols-outlined">play_arrow</span>
-              <svg class="icon-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="6 4 20 12 6 20 6 4"/>
-              </svg>
-            </span>
-            <span id="btn-play-label">Играть</span>
+        <!-- Навигация (кнопка выбора папки скрывается после выбора) -->
+        <nav class="menu-links" aria-label="Действия">
+          <button id="settings-btn" class="skyrim-link" type="button">
+            <span class="link-caret" aria-hidden="true">◇</span>
+            <span>НАСТРОЙКИ</span>
           </button>
-        </div>
-      </section>
-    </main>
-  </div>
+          <button id="folder-btn" class="skyrim-link" type="button" hidden>
+            <span class="link-caret" aria-hidden="true">◇</span>
+            <span>ВЫБРАТЬ ПАПКУ GOTHIC II</span>
+          </button>
+        </nav>
+      </div>
+    </aside>
+  </main>
 
   <script src="app.js"></script>
 </body>

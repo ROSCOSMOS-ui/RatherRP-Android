@@ -1,659 +1,612 @@
-@font-face {
-  font-family: 'Cormorant Local';
-  src: url('../fonts/CormorantInfant-SemiBold.ttf') format('truetype');
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: 'Cormorant Local';
-  src: url('../fonts/CormorantInfant-Bold.ttf') format('truetype');
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
+/* Rather RP — Gothic / Skyrim Editorial Launcher UI (4px grid, zero AI slop) */
 
 :root {
-  /* Medieval Slate / Swamp-Green / Muted Steel-Blue Palette */
-  --bg-deep: #0b0e0f;
-  --surface: rgba(18, 23, 24, 0.86);
-  --surface-elev: rgba(25, 32, 34, 0.92);
-  --surface-input: rgba(12, 16, 17, 0.88);
-  --border: rgba(196, 208, 206, 0.14);
-  --border-strong: rgba(196, 208, 206, 0.24);
-
-  --text-primary: #e7eceb;
-  --text-secondary: #adbab8;
-  --text-muted: #7b8a89;
-
-  /* Swamp muted green (primary action) & muted slate blue (secondary accent) */
-  --accent-swamp: #486454;
-  --accent-swamp-hover: #547563;
-  --accent-swamp-border: rgba(146, 184, 162, 0.34);
-
-  --accent-slate: #3a4f5e;
-  --accent-slate-hover: #466073;
-  --accent-slate-border: rgba(142, 173, 196, 0.28);
-
-  --status-ok: #78a88c;
-  --status-warn: #c4a46c;
-  --status-err: #b86c66;
-
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --bg-obsidian: #090b0c;
+  --ivory: #ebe4d6;
+  --ivory-bright: #f5efe2;
+  --silver: #9d9a92;
+  --ash: #6c6b66;
+  --gold-muted: #c6b48c;
+  --rule: rgba(226, 214, 190, 0.24);
+  --rule-strong: rgba(226, 214, 190, 0.56);
+  --warn-crimson: #c2786e;
+  --warn-amber: #c7a96f;
+  --font-display: "Cormorant Infant", "Georgia", "Times New Roman", serif;
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
 *, *::before, *::after {
   box-sizing: border-box;
+  margin: 0;
+  padding: 0;
   -webkit-tap-highlight-color: transparent;
 }
 
 html, body {
-  margin: 0;
-  padding: 0;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background-color: var(--bg-deep);
-  color: var(--text-primary);
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 14px;
-  line-height: 1.4;
+  background: var(--bg-obsidian);
+  color: var(--ivory);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
-.num {
-  font-variant-numeric: tabular-nums;
-}
-
-.hidden {
-  display: none !important;
-}
-
-/* ===== Icons + Reliable SVG Fallbacks ===== */
-.icon-slot {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  line-height: 1;
-}
-
-.material-symbols-outlined {
-  font-size: 18px;
-  line-height: 1;
-  user-select: none;
-}
-
-.icon-slot .icon-fallback {
-  display: none;
-  width: 18px;
-  height: 18px;
-}
-
-.icons-fallback .icon-slot .material-symbols-outlined {
-  display: none;
-}
-
-.icons-fallback .icon-slot .icon-fallback {
-  display: block;
-}
-
-/* ===== Intro Screen (Dark -> Logo Fade In -> Fade Out -> Menu) ===== */
+/* ── Интро-экран ── */
 .intro-overlay {
   position: fixed;
   inset: 0;
-  z-index: 100;
-  background: #080b0c;
+  z-index: 90;
+  background: #060708;
   display: flex;
   align-items: center;
   justify-content: center;
-  pointer-events: all;
   opacity: 1;
-  transition: opacity 640ms var(--ease);
+  transition: opacity 720ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: all;
 }
 
-.intro-logo-wrap {
-  width: min(220px, 42vw);
-  max-height: 56vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.intro-overlay.is-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .intro-logo {
-  display: block;
-  width: 100%;
-  height: auto;
+  width: min(36vw, 250px);
   max-height: 52vh;
   object-fit: contain;
   opacity: 0;
-  transform: scale(0.94);
-  transition: opacity 580ms var(--ease), transform 700ms var(--ease);
-  filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.7));
+  transform: scale(0.95);
+  filter: drop-shadow(0 16px 36px rgba(0, 0, 0, 0.85));
+  transition: opacity 820ms ease, transform 1100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-body.intro-logo-in .intro-logo {
+.intro-logo.is-visible {
   opacity: 1;
   transform: scale(1);
 }
 
-body.intro-logo-out .intro-logo {
+.intro-logo.is-fading {
   opacity: 0;
-  transform: scale(1.04);
+  transform: scale(1.03);
+  transition: opacity 640ms ease, transform 640ms ease;
 }
 
-body.intro-done .intro-overlay {
-  opacity: 0;
+/* ── Фоновая сцена ── */
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
   pointer-events: none;
 }
 
-/* ===== Main Scene ===== */
-.scene {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
+.bg-image {
+  position: absolute;
+  inset: -2.5%;
+  width: 105%;
+  height: 105%;
+  object-fit: cover;
+  object-position: center;
   opacity: 0;
-  transition: opacity 520ms var(--ease);
+  filter: saturate(0.76) contrast(1.06) brightness(0.68);
+  transition: opacity 1000ms ease;
+  animation: bgSlowDrift 34s ease-in-out infinite alternate;
+  will-change: transform;
 }
 
-body.menu-visible .scene {
+.bg-image.is-ready {
   opacity: 1;
 }
 
-/* Background with gentle cinematic drift */
-.bg-layer {
-  position: absolute;
-  inset: -4%;
-  background-size: cover;
-  background-position: center center;
-  background-repeat: no-repeat;
-  transform: scale(1.04);
-  will-change: transform;
-  animation: bg-drift 28s ease-in-out infinite alternate;
+@keyframes bgSlowDrift {
+  0%   { transform: scale(1.01) translate3d(0, 0, 0); }
+  100% { transform: scale(1.055) translate3d(-1.4%, -0.8%, 0); }
 }
 
-@keyframes bg-drift {
-  0%   { transform: translate3d(-1.2%, -0.6%, 0) scale(1.05); }
-  100% { transform: translate3d(1.2%, 0.8%, 0) scale(1.08); }
-}
-
-/* Overall medieval slate vignette */
-.bg-vignette {
+.ash-canvas {
   position: absolute;
   inset: 0;
-  background:
-    linear-gradient(90deg, rgba(8, 11, 12, 0.72) 0%, rgba(10, 14, 15, 0.34) 44%, rgba(9, 13, 15, 0.78) 100%),
-    linear-gradient(180deg, rgba(8, 11, 12, 0.56) 0%, rgba(8, 11, 12, 0.12) 32%, rgba(8, 11, 12, 0.74) 100%);
-  pointer-events: none;
-}
-
-/* Extra soft dark backdrop specifically behind left character to complement white outline */
-.char-backdrop {
-  position: absolute;
-  left: -4%;
-  bottom: -6%;
-  width: 56%;
-  height: 92%;
-  background: radial-gradient(ellipse at 42% 58%, rgba(7, 10, 11, 0.82) 0%, rgba(9, 13, 14, 0.52) 48%, rgba(9, 13, 14, 0) 76%);
-  pointer-events: none;
-}
-
-/* ===== Floating Character (GTA IV Depth Effect) ===== */
-.char-stage {
-  position: absolute;
-  left: 3%;
-  bottom: -2%;
-  width: 44%;
-  height: 82%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  pointer-events: none;
-  opacity: 0;
-  transform: translate3d(-18px, 12px, 0);
-  transition: opacity 720ms var(--ease) 120ms, transform 820ms var(--ease) 120ms;
-}
-
-body.menu-visible .char-stage {
-  opacity: 1;
-  transform: translate3d(0, 0, 0);
-}
-
-.char-img {
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: 100%;
-  object-fit: contain;
-  object-position: bottom center;
-  will-change: transform;
-  filter: drop-shadow(0 16px 32px rgba(0, 0, 0, 0.65));
-  animation: gta-float 11s ease-in-out infinite alternate;
-}
-
-@keyframes gta-float {
-  0%   { transform: translate3d(-8px, 6px, 0) scale(1.00); }
-  50%  { transform: translate3d(6px, -6px, 0) scale(1.022); }
-  100% { transform: translate3d(12px, 4px, 0) scale(1.012); }
-}
-
-/* ===== Layout Shell (4px Grid, No Overlap) ===== */
-.shell {
-  position: relative;
-  z-index: 10;
   width: 100%;
   height: 100%;
-  padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left));
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 372px);
-  gap: 24px;
-  align-items: stretch;
+  z-index: 2;
+  opacity: 0.72;
 }
 
-/* ===== Left Column: RATHER + Version + Server Status ===== */
-.brand-col {
-  min-width: 0;
+/* Мягкое кинематографическое затемнение справа (для открытого Skyrim-меню) */
+.stage-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background:
+    linear-gradient(
+      90deg,
+      rgba(7, 9, 10, 0.42) 0%,
+      rgba(7, 9, 10, 0.16) 36%,
+      rgba(7, 9, 10, 0.62) 64%,
+      rgba(7, 9, 10, 0.90) 86%,
+      rgba(7, 9, 10, 0.96) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(6, 8, 9, 0.56) 0%,
+      rgba(6, 8, 9, 0.04) 26%,
+      rgba(6, 8, 9, 0.08) 72%,
+      rgba(6, 8, 9, 0.72) 100%
+    );
+}
+
+.stage-vignette {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: radial-gradient(ellipse at 42% 48%, transparent 48%, rgba(4, 5, 6, 0.72) 100%);
+}
+
+/* ── Орнаментальные разделители в стиле Skyrim ── */
+.ornament-rule {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+}
+
+.rule-line {
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--rule) 50%, transparent);
+}
+
+.rule-diamond {
+  width: 5px;
+  height: 5px;
+  border: 1px solid var(--rule-strong);
+  transform: rotate(45deg);
+  flex-shrink: 0;
+}
+
+/* ── Обязательный экран выбора папки Gothic II ── */
+.folder-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(7, 9, 10, 0.76);
+  opacity: 0;
+  transition: opacity 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.folder-gate[hidden] {
+  display: none;
+}
+
+.folder-gate.is-visible {
+  opacity: 1;
+}
+
+.gate-frame {
+  width: min(460px, 90vw);
+  text-align: center;
   display: flex;
   flex-direction: column;
-  justify-content: flex-start;
-  align-items: flex-start;
-  gap: 12px;
+  align-items: center;
+  gap: 16px;
+}
+
+.gate-eyebrow {
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.34em;
+  color: var(--silver);
+  margin-top: 4px;
+}
+
+.gate-title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 4.4vw, 38px);
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: var(--ivory-bright);
+  line-height: 1.1;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.85);
+}
+
+.gate-desc {
+  font-size: 13px;
+  font-weight: 300;
+  line-height: 1.55;
+  color: var(--silver);
+  max-width: 360px;
+}
+
+.gate-btn {
+  margin-top: 8px;
+  width: min(320px, 84vw);
+}
+
+/* ── Главный экран ── */
+.app {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 720ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app.is-ready {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* ── Персонаж слева (по пояс, ноги скрыты за нижней границей) ── */
+.character-stage {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 58vw;
+  height: 100vh;
+  z-index: 12;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.character-backdrop {
+  position: absolute;
+  left: 0;
+  bottom: -6vh;
+  width: 52vw;
+  height: 92vh;
+  background: radial-gradient(
+    ellipse at 36% 62%,
+    rgba(6, 8, 9, 0.72) 0%,
+    rgba(6, 8, 9, 0.34) 44%,
+    transparent 72%
+  );
+  pointer-events: none;
+}
+
+.character-image {
+  position: absolute;
+  left: clamp(12px, 4vw, 56px);
+  bottom: -24vh;
+  height: 120vh;
+  width: auto;
+  max-width: none;
+  object-fit: contain;
+  object-position: bottom left;
+  opacity: 0;
+  transform: translate3d(-18px, 14px, 0) scale(1.01);
+  filter: drop-shadow(0 18px 32px rgba(0, 0, 0, 0.82)) contrast(1.03);
+  transition: opacity 960ms cubic-bezier(0.22, 1, 0.36, 1), transform 1100ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.app.is-ready .character-image {
+  opacity: 1;
+  animation: gtaFloat 16s ease-in-out infinite;
+}
+
+@keyframes gtaFloat {
+  0%   { transform: translate3d(0px, 0px, 0) scale(1.00); }
+  33%  { transform: translate3d(9px, -6px, 0) scale(1.022); }
+  66%  { transform: translate3d(-5px, -3px, 0) scale(1.012); }
+  100% { transform: translate3d(0px, 0px, 0) scale(1.00); }
+}
+
+/* ── Верхний левый блок: RATHER + версии + статус (без табличек и точек) ── */
+.brand-block {
+  position: fixed;
+  top: max(18px, env(safe-area-inset-top));
+  left: max(24px, env(safe-area-inset-left));
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   opacity: 0;
   transform: translate3d(0, -10px, 0);
-  transition: opacity 520ms var(--ease) 180ms, transform 560ms var(--ease) 180ms;
+  transition: opacity 720ms ease 140ms, transform 720ms cubic-bezier(0.22, 1, 0.36, 1) 140ms;
 }
 
-body.menu-visible .brand-col {
+.app.is-ready .brand-block {
   opacity: 1;
   transform: translate3d(0, 0, 0);
-}
-
-.brand-head {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .brand-title {
-  margin: 0;
-  font-family: 'Cormorant Local', 'Cormorant Infant', Georgia, serif;
+  font-family: var(--font-display);
   font-size: clamp(32px, 4.6vw, 48px);
-  font-weight: 700;
-  line-height: 0.96;
-  letter-spacing: 0.08em;
-  color: var(--text-primary);
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.65);
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  line-height: 0.95;
+  color: var(--ivory-bright);
+  text-shadow: 0 3px 18px rgba(0, 0, 0, 0.9);
 }
 
-.version-line {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+.brand-rule {
+  width: 156px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--rule-strong), var(--rule) 55%, transparent);
 }
 
-.version-line .sep {
-  color: var(--text-muted);
-}
-
-.version-line.is-mismatch #server-ver {
-  color: var(--status-warn);
-}
-
-.server-pill {
-  display: inline-flex;
+.meta-line {
+  display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px 6px 12px;
-  border-radius: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  backdrop-filter: blur(8px);
-  max-width: 100%;
+  font-size: 10.5px;
+  font-weight: 400;
+  letter-spacing: 0.16em;
+  color: var(--silver);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.95);
 }
 
-.server-pill-text {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.meta-sep {
+  color: var(--ash);
 }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--text-muted);
+.status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
 }
 
-.status-dot.ok   { background: var(--status-ok); }
-.status-dot.warn { background: var(--status-warn); }
-.status-dot.err  { background: var(--status-err); }
+.status-text {
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.14em;
+  color: var(--ivory);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+}
 
-.icon-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary);
+.status-text.is-offline {
+  color: var(--silver);
+}
+
+.status-text.is-warn {
+  color: var(--warn-amber);
+}
+
+.status-text.is-error {
+  color: var(--warn-crimson);
+}
+
+.ghost-icon-btn {
+  appearance: none;
+  background: none;
+  border: none;
+  color: var(--silver);
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  flex-shrink: 0;
-  transition: color 140ms var(--ease), background-color 140ms var(--ease), border-color 140ms var(--ease);
+  opacity: 0.78;
+  transition: color 180ms ease, opacity 180ms ease, transform 240ms ease;
 }
 
-.icon-btn:active {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-primary);
+.ghost-icon-btn:active {
+  color: var(--ivory-bright);
+  opacity: 1;
+  transform: scale(0.92);
 }
 
-.icon-btn.is-spinning .icon-slot {
-  animation: spin 720ms linear infinite;
+.ghost-icon-btn.is-spinning svg {
+  animation: spin360 650ms linear infinite;
 }
 
-@keyframes spin {
+@keyframes spin360 {
   from { transform: rotate(0deg); }
   to   { transform: rotate(360deg); }
 }
 
-/* ===== Right Column: Control Panel ===== */
-.panel-col {
-  min-width: 0;
+/* ── Правая колонка меню (Skyrim-вайб: вертикальная тонкая линия, открытая типографика) ── */
+.menu-rail {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 25;
+  width: min(360px, 44vw);
+  padding: max(20px, env(safe-area-inset-top)) max(28px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) 28px;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  align-items: stretch;
+  align-items: center;
   opacity: 0;
-  transform: translate3d(16px, 0, 0);
-  transition: opacity 560ms var(--ease) 220ms, transform 600ms var(--ease) 220ms;
+  transform: translate3d(18px, 0, 0);
+  transition: opacity 760ms ease 200ms, transform 760ms cubic-bezier(0.22, 1, 0.36, 1) 200ms;
 }
 
-body.menu-visible .panel-col {
+.app.is-ready .menu-rail {
   opacity: 1;
   transform: translate3d(0, 0, 0);
 }
 
-.panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 20px;
+.rail-divider {
+  position: absolute;
+  left: 0;
+  top: 12%;
+  bottom: 12%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, var(--rule) 22%, var(--rule-strong) 50%, var(--rule) 78%, transparent);
+}
+
+.menu-stack {
+  width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  backdrop-filter: blur(12px);
+  gap: 20px;
 }
 
-.panel-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.panel-heading {
-  font-family: 'Cormorant Local', 'Cormorant Infant', Georgia, serif;
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.1;
-  color: var(--text-primary);
-}
-
-.btn-ghost {
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-elev);
-  color: var(--text-secondary);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: color 140ms var(--ease), background-color 140ms var(--ease), border-color 140ms var(--ease);
-}
-
-.btn-ghost:active {
-  background: var(--accent-slate);
-  border-color: var(--accent-slate-border);
-  color: var(--text-primary);
-}
-
-/* Nickname field */
-.field-group {
+/* Поле имени персонажа (только тонкое подчёркивание) */
+.nick-block {
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
 .field-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0.22em;
+  color: var(--silver);
 }
 
-.input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-
-.input-icon {
-  position: absolute;
-  left: 12px;
-  color: var(--text-muted);
-  pointer-events: none;
-}
-
-.text-input {
+.nick-input {
   width: 100%;
-  height: 44px;
-  padding: 0 12px 0 38px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface-input);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 14px;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--rule);
+  padding: 6px 2px 8px;
+  color: var(--ivory-bright);
+  font-family: var(--font-display);
+  font-size: 22px;
   font-weight: 500;
+  letter-spacing: 0.04em;
   outline: none;
+  border-radius: 0;
   user-select: text;
-  transition: border-color 150ms var(--ease), background-color 150ms var(--ease);
+  transition: border-color 220ms ease;
 }
 
-.text-input::placeholder {
-  color: var(--text-muted);
+.nick-input::placeholder {
+  color: var(--ash);
 }
 
-.text-input:focus {
-  border-color: var(--accent-slate-border);
-  background: rgba(14, 20, 22, 0.96);
+.nick-input:focus {
+  border-bottom-color: var(--gold-muted);
 }
 
-/* Folder status + button */
-.folder-box {
+/* Тонкое текстовое предупреждение (без коробок) */
+.notice-line {
+  border-left: 2px solid var(--warn-crimson);
+  padding: 2px 0 2px 12px;
+  font-size: 11.5px;
+  font-weight: 300;
+  line-height: 1.45;
+  color: #dec7c2;
+}
+
+.notice-line.is-warn {
+  border-left-color: var(--warn-amber);
+  color: #e4d8be;
+}
+
+/* Главная кнопка ИГРАТЬ */
+.skyrim-primary {
+  appearance: none;
+  background: transparent;
+  border: none;
+  width: 100%;
+  padding: 10px 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-}
-
-.folder-meta {
-  display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.folder-text {
-  font-size: 12px;
-  color: var(--text-secondary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.btn-secondary {
-  width: 100%;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: 10px;
-  border: 1px solid var(--accent-slate-border);
-  background: var(--accent-slate);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 10px;
   cursor: pointer;
-  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 120ms var(--ease);
+  color: var(--ivory-bright);
+  transition: opacity 200ms ease, transform 180ms ease;
 }
 
-.btn-secondary:active {
-  background: var(--accent-slate-hover);
+.skyrim-primary-text {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  padding-left: 0.28em;
+  color: var(--ivory-bright);
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.9);
+  transition: color 200ms ease, letter-spacing 240ms ease;
+}
+
+.skyrim-primary:active:not(:disabled) {
   transform: scale(0.985);
 }
 
-/* Version / Offline Alert */
-.alert-box {
+.skyrim-primary:active:not(:disabled) .skyrim-primary-text {
+  color: var(--gold-muted);
+}
+
+.skyrim-primary:active:not(:disabled) .rule-diamond {
+  background: var(--gold-muted);
+  border-color: var(--gold-muted);
+}
+
+.skyrim-primary:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+/* Вторичные пункты меню */
+.menu-links {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(196, 164, 108, 0.12);
-  border: 1px solid rgba(196, 164, 108, 0.30);
-  color: #e4d4b0;
-  font-size: 12px;
-  line-height: 1.38;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 2px;
 }
 
-.alert-box.is-error {
-  background: rgba(184, 108, 102, 0.14);
-  border-color: rgba(184, 108, 102, 0.34);
-  color: #e6c0bc;
-}
-
-.alert-icon {
-  margin-top: 1px;
-}
-
-.alert-text {
-  min-width: 0;
-  overflow-wrap: break-word;
-}
-
-/* Primary Play Button */
-.btn-play {
-  width: 100%;
-  height: 48px;
-  padding: 0 16px;
-  border-radius: 10px;
-  border: 1px solid var(--accent-swamp-border);
-  background: var(--accent-swamp);
-  color: #f2f5f4;
-  font-family: 'Cormorant Local', 'Cormorant Infant', Georgia, serif;
-  font-size: 21px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+.skyrim-link {
+  appearance: none;
+  background: none;
+  border: none;
+  padding: 6px 0;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 10px;
+  color: var(--silver);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.22em;
   cursor: pointer;
-  transition: background-color 150ms var(--ease), border-color 150ms var(--ease), transform 120ms var(--ease), opacity 150ms var(--ease);
+  text-align: left;
+  transition: color 180ms ease, transform 180ms ease;
 }
 
-.btn-play:active {
-  background: var(--accent-swamp-hover);
-  transform: scale(0.985);
+.skyrim-link[hidden] {
+  display: none;
 }
 
-.btn-play.is-blocked {
-  background: rgba(66, 74, 76, 0.72);
-  border-color: var(--border);
-  color: var(--text-secondary);
+.link-caret {
+  font-size: 10px;
+  color: var(--ash);
+  transition: color 180ms ease, transform 180ms ease;
 }
 
-/* ===== Compact Landscape Phones (e.g. 640x360 .. 840x390) ===== */
-@media (max-height: 430px) {
-  .shell {
-    padding: 12px 20px;
-    grid-template-columns: minmax(0, 1fr) minmax(280px, 340px);
-    gap: 16px;
-  }
-  .panel {
-    padding: 14px 16px;
-    gap: 10px;
-  }
-  .panel-heading {
-    font-size: 19px;
-  }
-  .text-input {
-    height: 38px;
-  }
-  .btn-secondary {
-    height: 36px;
-  }
-  .btn-play {
-    height: 42px;
-    font-size: 19px;
-  }
-  .char-stage {
-    height: 80%;
-  }
+.skyrim-link:active {
+  color: var(--ivory-bright);
+  transform: translateX(3px);
 }
 
-/* Portrait / Narrow screens */
-@media (max-width: 640px) {
-  .shell {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto 1fr;
-    align-items: end;
-    padding: 16px;
-  }
-  .char-stage {
-    left: 50%;
-    transform: translate3d(-50%, 0, 0);
-    width: 78%;
-    height: 54%;
-    bottom: 24%;
-  }
-  body.menu-visible .char-stage {
-    transform: translate3d(-50%, 0, 0);
-  }
-  .panel-col {
-    justify-content: flex-end;
-  }
+.skyrim-link:active .link-caret {
+  color: var(--gold-muted);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .bg-layer, .char-img, .icon-btn.is-spinning .icon-slot {
-    animation: none !important;
+/* ── Адаптация под узкие/низкие экраны смартфонов в ландшафте ── */
+@media (max-height: 410px) {
+  .brand-title { font-size: 28px; }
+  .menu-rail { width: min(320px, 46vw); padding: 14px 20px 14px 22px; }
+  .menu-stack { gap: 14px; }
+  .nick-input { font-size: 19px; padding: 4px 2px 6px; }
+  .skyrim-primary { padding: 6px 0; gap: 8px; }
+  .skyrim-primary-text { font-size: 19px; }
+  .character-image { height: 126vh; bottom: -28vh; }
+}
+
+@media (max-width: 680px) {
+  .character-image {
+    left: -12px;
+    height: 112vh;
+    bottom: -22vh;
   }
-  *, *::before, *::after {
-    transition-duration: 0.01ms !important;
+  .menu-rail {
+    width: 52vw;
   }
 }
