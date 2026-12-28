@@ -386,6 +386,8 @@ class Npc final {
     bool      isAttackAnim() const;
     bool      isPrehit() const;
     bool      isImmortal() const;
+    void      setImmortal(bool on);
+    void      revive(int32_t hp);
 
     void      setPerceptionTime   (uint64_t time);
     void      setPerceptionEnable (PercType t, size_t fn);

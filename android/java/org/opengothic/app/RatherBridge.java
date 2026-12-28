@@ -25,7 +25,11 @@ import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.graphics.Rect;
+import android.os.Build;
 import android.view.View;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -46,6 +50,7 @@ public final class RatherBridge {
     private static volatile WeakReference<Activity> activityRef = new WeakReference<>(null);
     private static volatile boolean chatDialogOpen = false;
     private static volatile View chatOverlayView = null;
+    private static volatile ViewTreeObserver.OnGlobalLayoutListener chatLayoutListener = null;
     private static volatile boolean kickDialogOpen = false;
     private static volatile boolean customDialogOpen = false;
     private static volatile boolean pauseDialogOpen = false;
@@ -179,8 +184,16 @@ public final class RatherBridge {
         }
         act.runOnUiThread(() -> {
             View overlay = chatOverlayView;
+            ViewTreeObserver.OnGlobalLayoutListener listener = chatLayoutListener;
             chatOverlayView = null;
+            chatLayoutListener = null;
             chatDialogOpen = false;
+            try {
+                View decor = act.getWindow() != null ? act.getWindow().getDecorView() : null;
+                if (decor != null && listener != null) {
+                    decor.getViewTreeObserver().removeOnGlobalLayoutListener(listener);
+                }
+            } catch (Exception ignored) {}
             if (overlay != null) {
                 try {
                     InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -324,14 +337,55 @@ public final class RatherBridge {
                 return false;
             });
 
-            // Position capsule cleanly right below the chat HUD (around top-center) so the soft keyboard never covers it
-            FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+            // Position capsule dynamically right above the soft keyboard (IME) so arrows & input are always visible
+            final FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
             );
-            barLp.setMargins(dp(act, 24), 0, dp(act, 24), dp(act, 28));
+            final int sideMargin = dp(act, 16);
+            final int gapAboveKb = dp(act, 8);
+            barLp.setMargins(sideMargin, dp(act, 8), sideMargin, dp(act, 16));
             container.addView(root, barLp);
+
+            final Runnable updateBarPosition = () -> {
+                try {
+                    int totalH = decor.getHeight();
+                    if (totalH <= 0) return;
+                    int imeBottom = 0;
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        WindowInsets wi = decor.getRootWindowInsets();
+                        if (wi != null) {
+                            imeBottom = wi.getInsets(WindowInsets.Type.ime()).bottom;
+                        }
+                    }
+                    if (imeBottom <= 0) {
+                        Rect r = new Rect();
+                        decor.getWindowVisibleDisplayFrame(r);
+                        int diff = totalH - r.bottom;
+                        if (diff > totalH / 6) {
+                            imeBottom = diff;
+                        }
+                    }
+                    int barH = root.getHeight() > 0 ? root.getHeight() : dp(act, 52);
+                    int maxBottom = Math.max(dp(act, 12), totalH - barH - dp(act, 12));
+                    int targetBottom = imeBottom > 0 ? Math.min(maxBottom, imeBottom + gapAboveKb) : dp(act, 18);
+                    if (barLp.bottomMargin != targetBottom) {
+                        barLp.bottomMargin = targetBottom;
+                        root.setLayoutParams(barLp);
+                    }
+                } catch (Exception ignored) {}
+            };
+
+            ViewTreeObserver.OnGlobalLayoutListener gl = updateBarPosition::run;
+            chatLayoutListener = gl;
+            decor.getViewTreeObserver().addOnGlobalLayoutListener(gl);
+            if (Build.VERSION.SDK_INT >= 20) {
+                container.setOnApplyWindowInsetsListener((v, insets) -> {
+                    updateBarPosition.run();
+                    return insets;
+                });
+            }
 
             chatOverlayView = container;
             decor.addView(container, new FrameLayout.LayoutParams(
@@ -345,6 +399,8 @@ public final class RatherBridge {
                     InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
                     if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
                 } catch (Exception ignored) {}
+                root.postDelayed(updateBarPosition, 120);
+                root.postDelayed(updateBarPosition, 320);
             });
         });
     }

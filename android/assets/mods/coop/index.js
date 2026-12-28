@@ -4,6 +4,7 @@
 const { Avatars } = require("./lib/avatars.js");
 const { HostSync, ClientSync } = require("./lib/npcsync.js");
 const Visual = require("./lib/visual.js");
+const { Follower } = require("./lib/smooth.js");
 const { Version, round } = require("./lib/protocol.js");
 
 const GOLD_INSTANCE = "ITMI_GOLD";
@@ -41,6 +42,10 @@ let godModeActive = false;
 let lastServerActivity = 0;
 let lastPingSent = 0;
 let autoReconnectAttempts = 0;
+let posSeq = 0;
+let netRttMs = 0;
+let netJitterMs = 0;
+let lastSentX = 0, lastSentY = 0, lastSentZ = 0, lastSentA = 0, lastSentHp = -1;
 
 let lastInvMap = new Map();
 let storySymbols = null;
@@ -576,7 +581,20 @@ events.on("net:message", (e) => {
   let msg;
   try { msg = JSON.parse(e.data); } catch (_) { return; }
   if (!msg || typeof msg.t !== "string") return;
-  if (msg.t === "pong") return;
+  if (msg.t === "srv_ping") {
+    sendMsg({ t: "srv_pong", ts: msg.ts, seq: msg.seq });
+    return;
+  }
+  if (msg.t === "pong") {
+    if (Number.isFinite(msg.ts) && clock >= msg.ts) {
+      const rtt = Math.max(0, Math.min(4000, clock - msg.ts));
+      const prev = netRttMs || rtt;
+      netRttMs = Math.round(prev * 0.72 + rtt * 0.28);
+      netJitterMs = Math.round(netJitterMs * 0.75 + Math.abs(rtt - prev) * 0.25);
+      Follower.netJitterMs = netJitterMs;
+    }
+    return;
+  }
 
   switch (msg.t) {
     case "welcome": {
@@ -790,12 +808,22 @@ events.on("net:message", (e) => {
 
     case "god_mode":
       godModeActive = !!msg.on;
-      if (godModeActive && player && player.valid) {
-        deathSent = false;
+      if (player && player.valid) {
         try {
-          if (player.maxHealth > 0) player.setHealth(player.maxHealth);
-          if (player.maxMana > 0) player.setMana(player.maxMana);
+          if (typeof player.setImmortal === "function") player.setImmortal(godModeActive);
         } catch (_) {}
+        if (godModeActive) {
+          deathSent = false;
+          try {
+            const maxHp = (Number.isFinite(msg.max_hp) && msg.max_hp > 0) ? msg.max_hp : (player.maxHealth || 40);
+            if ((msg.revive || player.dead || player.unconscious) && typeof player.revive === "function") {
+              player.revive(maxHp);
+            } else if (player.maxHealth > 0) {
+              player.setHealth(player.maxHealth);
+            }
+            if (player.maxMana > 0) player.setMana(player.maxMana);
+          } catch (_) {}
+        }
       }
       break;
 
@@ -804,11 +832,14 @@ events.on("net:message", (e) => {
         deathSent = false;
         const targetHp = Number.isFinite(msg.hp) && msg.hp > 0 ? msg.hp : (player.maxHealth || 40);
         const targetMp = Number.isFinite(msg.mana) ? msg.mana : (player.maxMana || 10);
-        try { player.setHealth(targetHp); } catch (_) {}
+        try {
+          if ((msg.revive || player.dead || player.unconscious) && typeof player.revive === "function") {
+            player.revive(targetHp);
+          } else {
+            player.setHealth(targetHp);
+          }
+        } catch (_) {}
         try { player.setMana(targetMp); } catch (_) {}
-        if (msg.revive || player.dead) {
-          playAniSafe("S_RUN");
-        }
       }
       break;
 
@@ -856,10 +887,17 @@ events.on("net:message", (e) => {
           try { world.changeLevel(msg.world, ""); } catch (_) {}
           pendingSnapshotReq = true;
         }
-        player.setHealth(msg.hp || msg.max_hp || 40);
+        const targetHp = msg.hp || msg.max_hp || player.maxHealth || 40;
+        try {
+          if (typeof player.revive === "function") player.revive(targetHp);
+          else player.setHealth(targetHp);
+        } catch (_) {}
         if (Number.isFinite(msg.mana)) player.setMana(msg.mana);
         player.setPosition(msg.x, msg.y, msg.z);
         if (Number.isFinite(msg.rot)) player.setRotation(msg.rot);
+        try {
+          if (godModeActive && typeof player.setImmortal === "function") player.setImmortal(true);
+        } catch (_) {}
         try {
           if (typeof player.equipItem === "function") {
             if (msg.armor) player.equipItem(msg.armor);
@@ -1118,8 +1156,12 @@ events.on("tick", ({ dt, time }) => {
     try { ui.setNametags(tags.join("\n")); } catch (_) {}
   }
 
-  if (time - lastPosSent >= TICK_SEND_MS) {
+  const rx = round(player.x), ry = round(player.y), rz = round(player.z), ra = round(player.rotation);
+  const moved = (Math.abs(rx - lastSentX) >= 2 || Math.abs(ry - lastSentY) >= 2 || Math.abs(rz - lastSentZ) >= 2 || Math.abs(ra - lastSentA) >= 2 || player.health !== lastSentHp);
+  const sendInterval = moved ? TICK_SEND_MS : 200;
+  if (time - lastPosSent >= sendInterval) {
     lastPosSent = time;
+    lastSentX = rx; lastSentY = ry; lastSentZ = rz; lastSentA = ra; lastSentHp = player.health;
     const look = visualTracker.next(
       player.animation() || [],
       player.weaponState || 0,
@@ -1131,11 +1173,12 @@ events.on("tick", ({ dt, time }) => {
     );
     sendMsg({
       t: "p",
+      seq: ++posSeq,
       w: env.worldName() || "",
-      x: round(player.x),
-      y: round(player.y),
-      z: round(player.z),
-      a: round(player.rotation),
+      x: rx,
+      y: ry,
+      z: rz,
+      a: ra,
       hp: player.health,
       mp: player.mana,
       unc: player.unconscious ? 1 : 0,

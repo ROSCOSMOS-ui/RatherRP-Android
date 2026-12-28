@@ -125,7 +125,36 @@ JSValue setHealth(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv
     npc->puppetSetHealth(value);
     return JS_UNDEFINED;
     }
+  if(value > 0 && (npc->isDead() || npc->isUnconscious())) {
+    npc->revive(value);
+    return JS_UNDEFINED;
+    }
   npc->changeAttribute(ATR_HITPOINTS,value-npc->attribute(ATR_HITPOINTS),true);
+  return JS_UNDEFINED;
+  }
+
+JSValue revive(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr)
+    return JS_UNDEFINED;
+  double v = 0;
+  int32_t target = npc->attribute(ATR_HITPOINTSMAX);
+  if(argc>=1 && !JS_IsException(number(ctx,argv[0],v)) && v>0)
+    target = int32_t(v);
+  if(npc->isPuppet()) {
+    npc->puppetSetHealth(std::max<int32_t>(1, target));
+    return JS_UNDEFINED;
+    }
+  npc->revive(target);
+  return JS_UNDEFINED;
+  }
+
+JSValue setImmortal(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr || argc<1)
+    return JS_UNDEFINED;
+  const bool on = JS_ToBool(ctx, argv[0]) > 0;
+  npc->setImmortal(on);
   return JS_UNDEFINED;
   }
 
@@ -620,6 +649,8 @@ void game::installNpc(JSContext* ctx) {
   getter(ctx,proto,"compatibilityState",CompatibilityState);
 
   js::fn(ctx,proto,"setHealth", setHealth,1);
+  js::fn(ctx,proto,"revive",    revive,1);
+  js::fn(ctx,proto,"setImmortal",setImmortal,1);
   js::fn(ctx,proto,"heal",      heal,1);
   js::fn(ctx,proto,"setMana",   setMana,1);
   js::fn(ctx,proto,"kill",      kill,0);

@@ -5713,6 +5713,26 @@ bool Npc::isImmortal() const {
   return hnpc->flags & zenkit::NpcFlag::IMMORTAL;
   }
 
+void Npc::setImmortal(bool on) {
+  const auto flag = static_cast<decltype(hnpc->flags)>(zenkit::NpcFlag::IMMORTAL);
+  if(on)
+    hnpc->flags = static_cast<decltype(hnpc->flags)>(hnpc->flags | flag);
+  else
+    hnpc->flags = static_cast<decltype(hnpc->flags)>(hnpc->flags & ~flag);
+  }
+
+void Npc::revive(int32_t hp) {
+  const int32_t maxHp = std::max<int32_t>(1, attribute(ATR_HITPOINTSMAX));
+  const int32_t target = std::max<int32_t>(1, std::min<int32_t>(maxHp, hp > 0 ? hp : maxHp));
+  clearState(true);
+  clearAiQueue();
+  physic.setEnable(true);
+  hnpc->attribute[ATR_HITPOINTS] = target;
+  invent.invalidateCond(*this);
+  stopAnim("");
+  setAnim(Anim::Idle);
+  }
+
 void Npc::setPerceptionTime(uint64_t time) {
   perceptionTime = time;
   }
