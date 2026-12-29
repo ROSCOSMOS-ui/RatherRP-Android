@@ -756,7 +756,7 @@ public final class LauncherActivity extends Activity {
         return new File(WorkDir.forGame(this, GAME_FOLDER, gameRoot()), "Gothic.ini");
     }
 
-    private int readIniInt(String section, String key, int def) {
+    private String readIniStr(String section, String key, String def) {
         File f = iniFile();
         if (!f.exists()) return def;
         boolean inSec = false;
@@ -770,12 +770,18 @@ public final class LauncherActivity extends Activity {
                 } else if (inSec) {
                     int eq = t.indexOf('=');
                     if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
-                        try { return Integer.parseInt(t.substring(eq + 1).trim()); } catch (NumberFormatException ignored) {}
+                        return t.substring(eq + 1).trim();
                     }
                 }
             }
         } catch (IOException ignored) {}
         return def;
+    }
+
+    private int readIniInt(String section, String key, int def) {
+        String s = readIniStr(section, key, "");
+        if (s == null || s.isEmpty()) return def;
+        try { return Integer.parseInt(s); } catch (NumberFormatException ignored) { return def; }
     }
 
     private void writeIniInt(String section, String key, int val) {
