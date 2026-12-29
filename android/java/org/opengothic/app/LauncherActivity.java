@@ -1,6 +1,7 @@
 package org.opengothic.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -40,6 +41,7 @@ import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -79,7 +81,10 @@ public final class LauncherActivity extends Activity {
 
     private SharedPreferences prefs;
     private File external;
+    private FrameLayout rootLayout;
     private WebView webView;
+    private EditText fallbackNickInput;
+    private TextView fallbackStatusText;
     private volatile String currentNick = "Player";
     private volatile boolean serverOnline = false;
     private volatile int serverPlayers = 0;
@@ -89,16 +94,27 @@ public final class LauncherActivity extends Activity {
     private volatile String serverUpdateMessage = "";
     private volatile boolean statusFetchInFlight = false;
     private MediaPlayer bgmPlayer;
+    private boolean bgmPrepared = false;
     private boolean bgmMuted = false;
+    private boolean activityResumed = false;
     private long lastPlayClickMs = 0L;
     private boolean waitingForFolderPermission;
     private boolean askedAboutExit;
+
+    private boolean isActivityDead() {
+        if (isFinishing()) return true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+            return isDestroyed();
+        }
+        return false;
+    }
 
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         external = getExternalFilesDir(null);
         if (external == null) {
+            Toast.makeText(this, "Не удалось получить доступ к хранилищу устройства.", Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -109,16 +125,25 @@ public final class LauncherActivity extends Activity {
         SystemUi.hideBars(this);
         setContentView(buildUi());
         WorkDir.prepare(this);
+        ensureFirstRunIni();
         refreshStatus();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         SystemUi.hideBars(this);
+        if (webView != null) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+            } catch (Throwable ignored) {}
+        }
         gpuDriverCrashed();
         if (external == null) return;
         WorkDir.prepare(this);
+        ensureFirstRunIni();
         refreshStatus();
         fetchServerStatusAsync();
         startBgmIfAllowed();
@@ -131,19 +156,36 @@ public final class LauncherActivity extends Activity {
 
     @Override
     protected void onPause() {
+        activityResumed = false;
         super.onPause();
         saveCurrentNick();
         pauseBgm();
+        if (webView != null) {
+            try {
+                webView.onPause();
+                webView.pauseTimers();
+            } catch (Throwable ignored) {}
+        }
     }
 
     @Override
     protected void onDestroy() {
+        activityResumed = false;
         releaseBgm();
+        destroyWebViewSafely();
+        super.onDestroy();
+    }
+
+    private void destroyWebViewSafely() {
         if (webView != null) {
+            try {
+                ViewGroup p = (ViewGroup) webView.getParent();
+                if (p != null) p.removeView(webView);
+            } catch (Throwable ignored) {}
+            try { webView.stopLoading(); } catch (Throwable ignored) {}
             try { webView.destroy(); } catch (Throwable ignored) {}
             webView = null;
         }
-        super.onDestroy();
     }
 
     private void saveCurrentNick() {
@@ -166,38 +208,134 @@ public final class LauncherActivity extends Activity {
     }
 
     private View buildUi() {
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(COL_BG);
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(COL_BG);
+        mountWebViewOrFallback();
+        return rootLayout;
+    }
 
-        webView = new WebView(this);
-        webView.setBackgroundColor(COL_BG);
-        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        webView.setVerticalScrollBarEnabled(false);
-        webView.setHorizontalScrollBarEnabled(false);
+    private void mountWebViewOrFallback() {
+        if (rootLayout == null) return;
+        destroyWebViewSafely();
+        rootLayout.removeAllViews();
+        fallbackNickInput = null;
+        fallbackStatusText = null;
+        try {
+            WebView wv = new WebView(this);
+            wv.setBackgroundColor(COL_BG);
+            wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            wv.setVerticalScrollBarEnabled(false);
+            wv.setHorizontalScrollBarEnabled(false);
 
-        WebSettings ws = webView.getSettings();
-        ws.setJavaScriptEnabled(true);
-        ws.setDomStorageEnabled(true);
-        ws.setAllowFileAccess(true);
-        ws.setAllowFileAccessFromFileURLs(true);
-        ws.setCacheMode(WebSettings.LOAD_DEFAULT);
-        ws.setBuiltInZoomControls(false);
-        ws.setDisplayZoomControls(false);
-        ws.setTextZoom(100);
+            WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setAllowFileAccess(true);
+            ws.setAllowFileAccessFromFileURLs(true);
+            ws.setCacheMode(WebSettings.LOAD_DEFAULT);
+            ws.setBuiltInZoomControls(false);
+            ws.setDisplayZoomControls(false);
+            ws.setTextZoom(100);
 
-        webView.addJavascriptInterface(new LauncherJsBridge(), "RatherLauncher");
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public void onPageFinished(WebView view, String url) {
-                super.onPageFinished(view, url);
-                pushInitToWeb();
-                fetchServerStatusAsync();
+            wv.addJavascriptInterface(new LauncherJsBridge(), "RatherLauncher");
+            wv.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    super.onPageFinished(view, url);
+                    pushInitToWeb();
+                    fetchServerStatusAsync();
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    runOnUiThread(() -> {
+                        if (isActivityDead()) return;
+                        mountWebViewOrFallback();
+                    });
+                    return true;
+                }
+            });
+            wv.loadUrl("file:///android_asset/launcher/index.html");
+            webView = wv;
+            rootLayout.addView(wv, new FrameLayout.LayoutParams(-1, -1));
+        } catch (Throwable ignored) {
+            webView = null;
+            rootLayout.addView(buildFallbackUi(), new FrameLayout.LayoutParams(-1, -1));
+        }
+    }
+
+    private View buildFallbackUi() {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(COL_BG);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(28), dp(28), dp(28), dp(28));
+
+        TextView title = new TextView(this);
+        title.setText("RATHER RP");
+        title.setTextColor(COL_TEXT);
+        title.setTextSize(28f);
+        title.setTypeface(loadFont(true));
+        title.setGravity(Gravity.CENTER);
+        box.addView(title);
+
+        fallbackStatusText = new TextView(this);
+        fallbackStatusText.setTextColor(COL_MUTED);
+        fallbackStatusText.setTextSize(14f);
+        fallbackStatusText.setPadding(0, dp(8), 0, dp(16));
+        fallbackStatusText.setGravity(Gravity.CENTER);
+        box.addView(fallbackStatusText);
+
+        fallbackNickInput = new EditText(this);
+        fallbackNickInput.setSingleLine(true);
+        fallbackNickInput.setText(currentNick);
+        fallbackNickInput.setHint("Никнейм");
+        fallbackNickInput.setTextColor(COL_TEXT);
+        fallbackNickInput.setHintTextColor(COL_MUTED);
+        fallbackNickInput.setFilters(new InputFilter[] { new InputFilter.LengthFilter(28) });
+        fallbackNickInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                currentNick = sanitizeNick(s != null ? s.toString() : "");
             }
         });
-        webView.loadUrl("file:///android_asset/launcher/index.html");
+        LinearLayout.LayoutParams nickLp = new LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.WRAP_CONTENT);
+        nickLp.bottomMargin = dp(12);
+        box.addView(fallbackNickInput, nickLp);
 
-        root.addView(webView, new FrameLayout.LayoutParams(-1, -1));
-        return root;
+        Button playBtn = new Button(this);
+        playBtn.setText("ИГРАТЬ");
+        playBtn.setOnClickListener(v -> launchGame(fallbackNickInput != null ? fallbackNickInput.getText().toString() : currentNick));
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.WRAP_CONTENT);
+        btnLp.bottomMargin = dp(8);
+        box.addView(playBtn, btnLp);
+
+        Button folderBtn = new Button(this);
+        folderBtn.setText("ВЫБРАТЬ ПАПКУ GOTHIC II");
+        folderBtn.setOnClickListener(v -> pickFolder());
+        box.addView(folderBtn, btnLp);
+
+        Button settingsBtn = new Button(this);
+        settingsBtn.setText("НАСТРОЙКИ");
+        settingsBtn.setOnClickListener(v -> showSettingsDialog());
+        box.addView(settingsBtn, btnLp);
+
+        scroll.addView(box);
+        updateFallbackStatus();
+        return scroll;
+    }
+
+    private void updateFallbackStatus() {
+        if (fallbackStatusText == null) return;
+        runOnUiThread(() -> {
+            if (fallbackStatusText == null) return;
+            String folder = isInstallation(gameRoot()) ? "Папка Gothic II найдена" : "Папка Gothic II не выбрана";
+            String srv = serverOnline ? ("Сервер онлайн: " + serverPlayers + "/" + serverMaxPlayers) : "Сервер офлайн";
+            String safe = isSafeModeEnabled() ? " • Безопасный режим" : "";
+            fallbackStatusText.setText(folder + " • " + srv + safe);
+        });
     }
 
     private String buildInitJson() {
@@ -229,20 +367,26 @@ public final class LauncherActivity extends Activity {
     }
 
     private void pushInitToWeb() {
+        updateFallbackStatus();
         final WebView wv = webView;
         if (wv == null) return;
         final String js = "window.RatherUI && window.RatherUI.applyInit(" + JSONObject.quote(buildInitJson()) + ");";
         runOnUiThread(() -> {
-            if (webView != null) webView.evaluateJavascript(js, null);
+            if (webView != null && !isActivityDead()) {
+                try { webView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+            }
         });
     }
 
     private void pushServerStatusToWeb() {
+        updateFallbackStatus();
         final WebView wv = webView;
         if (wv == null) return;
         final String js = "window.RatherUI && window.RatherUI.applyServerStatus(" + JSONObject.quote(buildServerStatusJson()) + ");";
         runOnUiThread(() -> {
-            if (webView != null) webView.evaluateJavascript(js, null);
+            if (webView != null && !isActivityDead()) {
+                try { webView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+            }
         });
     }
 
@@ -263,6 +407,8 @@ public final class LauncherActivity extends Activity {
                 try { port = Integer.parseInt(host.substring(colon + 1).trim()); } catch (NumberFormatException ignored) {}
                 host = host.substring(0, colon).trim();
             }
+            if (host.isEmpty()) host = "127.0.0.1";
+            if (port < 1 || port > 65535) port = 7777;
             boolean ok = false;
             int players = 0;
             int maxP = 100;
@@ -358,14 +504,15 @@ public final class LauncherActivity extends Activity {
     }
 
     private void startBgmIfAllowed() {
-        if (bgmMuted) return;
+        if (bgmMuted || !activityResumed || isActivityDead()) return;
         try {
             if (bgmPlayer != null) {
-                if (!bgmPlayer.isPlaying()) {
+                if (bgmPrepared && !bgmPlayer.isPlaying()) {
                     bgmPlayer.start();
                 }
                 return;
             }
+            bgmPrepared = false;
             MediaPlayer mp = new MediaPlayer();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 mp.setAudioAttributes(new AudioAttributes.Builder()
@@ -394,20 +541,25 @@ public final class LauncherActivity extends Activity {
 
             mp.setLooping(true);
             mp.setVolume(0.32f, 0.32f);
+            mp.setOnErrorListener((player, what, extra) -> {
+                releaseBgm();
+                return true;
+            });
             mp.setOnPreparedListener(player -> {
-                if (!bgmMuted && !isFinishing()) {
+                bgmPrepared = true;
+                if (!bgmMuted && activityResumed && !isActivityDead() && player == bgmPlayer) {
                     try { player.start(); } catch (Throwable ignored) {}
                 }
             });
-            mp.prepareAsync();
             bgmPlayer = mp;
+            mp.prepareAsync();
         } catch (Throwable ignored) {
             releaseBgm();
         }
     }
 
     private void pauseBgm() {
-        if (bgmPlayer != null) {
+        if (bgmPlayer != null && bgmPrepared) {
             try {
                 if (bgmPlayer.isPlaying()) bgmPlayer.pause();
             } catch (Throwable ignored) {}
@@ -415,6 +567,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private void releaseBgm() {
+        bgmPrepared = false;
         if (bgmPlayer != null) {
             try { bgmPlayer.stop(); } catch (Throwable ignored) {}
             try { bgmPlayer.release(); } catch (Throwable ignored) {}
@@ -428,6 +581,20 @@ public final class LauncherActivity extends Activity {
 
     private static boolean isInstallation(File dir) {
         return dir != null && GameRoots.isInstallation(dir);
+    }
+
+    private static File resolveInstallationDir(File dir) {
+        if (dir == null) return null;
+        if (isInstallation(dir)) return dir;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File c : children) {
+                if (c != null && c.isDirectory() && !c.isHidden() && isInstallation(c)) {
+                    return c;
+                }
+            }
+        }
+        return null;
     }
 
     private void launchGame(String rawNick) {
@@ -488,6 +655,7 @@ public final class LauncherActivity extends Activity {
             GameRoots.writeGameTxt(external, path, "-", workDir);
         } catch (IOException ignored) {}
 
+        ensureFirstRunIni();
         File activeIni = iniFile();
         try {
             File launchJson = new File(getFilesDir(), "rather_launch.json");
@@ -611,16 +779,21 @@ public final class LauncherActivity extends Activity {
     }
 
     private void writeIniInt(String section, String key, int val) {
-        writeIniIntToFile(iniFile(), section, key, val);
+        writeIniStr(section, key, String.valueOf(val));
+    }
+
+    private void writeIniStr(String section, String key, String val) {
+        File primaryIni = iniFile();
+        writeIniStrToFile(primaryIni, section, key, val);
         File cur = WorkDir.current(this);
-        File primary = iniFile().getParentFile();
+        File primary = primaryIni.getParentFile();
         if (cur != null && primary != null && !cur.equals(primary)) {
             File altIni = new File(cur, "Gothic.ini");
-            writeIniIntToFile(altIni, section, key, val);
+            writeIniStrToFile(altIni, section, key, val);
         }
     }
 
-    private void writeIniIntToFile(File f, String section, String key, int val) {
+    private void writeIniStrToFile(File f, String section, String key, String val) {
         List<String> lines = new ArrayList<>();
         if (f.exists()) {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
@@ -675,13 +848,92 @@ public final class LauncherActivity extends Activity {
         } catch (IOException ignored) {}
     }
 
+    private boolean isLowRamDevice() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT && am.isLowRamDevice()) {
+                    return true;
+                }
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                if (mi.totalMem > 0 && mi.totalMem <= 4800L * 1024L * 1024L) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private boolean isSafeModeEnabled() {
+        return readIniInt("MOBILE", "safemode", 0) != 0;
+    }
+
+    private void applySafeMode(boolean enable) {
+        if (enable) {
+            writeIniInt("MOBILE", "safemode", 1);
+            writeIniInt("MOBILE", "resolution", 25);
+            writeIniInt("MOBILE", "shadows", 0);
+            writeIniInt("MOBILE", "effects", 0);
+            writeIniInt("MOBILE", "fps", 30);
+            writeIniInt("MOBILE", "reflections", 0);
+            writeIniInt("MOBILE", "rain", 0);
+            writeIniInt("MOBILE", "wetground", 0);
+            writeIniInt("PERFORMANCE", "sightValue", 1);
+            writeIniStr("ENGINE", "zVobFarClipZScale", "0.4");
+            writeIniInt("ENGINE", "zEnvMappingEnabled", 0);
+            writeIniInt("ENGINE", "zCloudShadowScale", 0);
+            writeIniInt("ENGINE", "zWaterAniEnabled", 0);
+            writeIniStr("INTERNAL", "texDetailIndex", "0.25");
+            writeIniInt("GAME", "playLogoVideos", 0);
+        } else {
+            writeIniInt("MOBILE", "safemode", 0);
+            writeIniInt("MOBILE", "resolution", 50);
+            writeIniInt("MOBILE", "shadows", 256);
+            writeIniInt("MOBILE", "effects", 0);
+            writeIniInt("MOBILE", "fps", 30);
+            writeIniInt("MOBILE", "reflections", 1);
+            writeIniInt("MOBILE", "rain", 2);
+            writeIniInt("MOBILE", "wetground", 2);
+            writeIniInt("PERFORMANCE", "sightValue", 4);
+            writeIniStr("ENGINE", "zVobFarClipZScale", "1.0");
+            writeIniInt("ENGINE", "zEnvMappingEnabled", 1);
+            writeIniInt("ENGINE", "zCloudShadowScale", 1);
+            writeIniInt("ENGINE", "zWaterAniEnabled", 1);
+            writeIniStr("INTERNAL", "texDetailIndex", "1.0");
+            writeIniInt("GAME", "playLogoVideos", 0);
+        }
+        updateFallbackStatus();
+    }
+
+    private void ensureFirstRunIni() {
+        try {
+            if (external == null || !isInstallation(gameRoot())) return;
+            File f = iniFile();
+            if (f.exists() && f.length() > 16) return;
+            if (isLowRamDevice()) {
+                applySafeMode(true);
+            } else {
+                writeIniInt("MOBILE", "safemode", 0);
+                writeIniInt("MOBILE", "resolution", 50);
+                writeIniInt("MOBILE", "shadows", 256);
+                writeIniInt("MOBILE", "effects", 0);
+                writeIniInt("MOBILE", "fps", 30);
+                writeIniInt("GAME", "playLogoVideos", 0);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     private AlertDialog.Builder themedDialog(String title) {
         return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(title);
     }
 
     private void showSettingsDialog() {
+        if (isActivityDead()) return;
+        final boolean safe = isSafeModeEnabled();
         final String[] items = {
+            "Безопасный режим: " + (safe ? "ВКЛ (мин. графика)" : "Выкл"),
             "Графика",
             "Управление и интерфейс",
             "Папка Gothic II",
@@ -690,11 +942,19 @@ public final class LauncherActivity extends Activity {
         };
         themedDialog("Настройки Rather")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) showGraphicsSettings();
-                    else if (which == 1) showControlsSettings();
-                    else if (which == 2) pickFolder();
-                    else if (which == 3) showGpuDriver();
-                    else if (which == 4) showDevSettings();
+                    if (which == 0) {
+                        boolean next = !safe;
+                        applySafeMode(next);
+                        Toast.makeText(this, next
+                                ? "Безопасный режим включён: графика максимально снижена для стабильного запуска."
+                                : "Безопасный режим выключен: восстановлены стандартные настройки.", Toast.LENGTH_LONG).show();
+                        showSettingsDialog();
+                    }
+                    else if (which == 1) showGraphicsSettings();
+                    else if (which == 2) showControlsSettings();
+                    else if (which == 3) pickFolder();
+                    else if (which == 4) showGpuDriver();
+                    else if (which == 5) showDevSettings();
                 })
                 .setNegativeButton("Закрыть", null)
                 .show();
@@ -732,6 +992,8 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showGraphicsSettings() {
+        if (isActivityDead()) return;
+        final boolean safe = isSafeModeEnabled();
         final int rawRes = readIniInt("MOBILE", "resolution", 50);
         final int res  = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
         final int sh   = sanitizeShadow(readIniInt("MOBILE", "shadows", 256));
@@ -744,6 +1006,7 @@ public final class LauncherActivity extends Activity {
         final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
         final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
         final String[] items = {
+            "Безопасный режим: " + (safe ? "ВКЛ" : "Выкл"),
             "3D-разрешение: " + res + "%",
             "Тени: " + shadowLabel(sh),
             "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
@@ -754,13 +1017,18 @@ public final class LauncherActivity extends Activity {
         };
         themedDialog("Настройки графики")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeIniInt("MOBILE", "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
-                    else if (which == 1) writeIniInt("MOBILE", "shadows", nextShadow(sh));
-                    else if (which == 2) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);
-                    else if (which == 3) writeIniInt("MOBILE", "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
-                    else if (which == 4) writeIniInt("MOBILE", "reflections", refl != 0 ? 0 : 1);
-                    else if (which == 5) writeIniInt("MOBILE", "rain", (rain + 1) % 4);
-                    else if (which == 6) writeIniInt("MOBILE", "wetground", (wet + 1) % 3);
+                    if (which == 0) {
+                        applySafeMode(!safe);
+                    } else {
+                        if (safe) writeIniInt("MOBILE", "safemode", 0);
+                        if (which == 1) writeIniInt("MOBILE", "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
+                        else if (which == 2) writeIniInt("MOBILE", "shadows", nextShadow(sh));
+                        else if (which == 3) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);
+                        else if (which == 4) writeIniInt("MOBILE", "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
+                        else if (which == 5) writeIniInt("MOBILE", "reflections", refl != 0 ? 0 : 1);
+                        else if (which == 6) writeIniInt("MOBILE", "rain", (rain + 1) % 4);
+                        else if (which == 7) writeIniInt("MOBILE", "wetground", (wet + 1) % 3);
+                    }
                     showGraphicsSettings();
                 })
                 .setNegativeButton("Назад", (d, w) -> showSettingsDialog())
@@ -955,11 +1223,16 @@ public final class LauncherActivity extends Activity {
                 .create();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
-            if (!isInstallation(current[0])) {
+            File resolved = resolveInstallationDir(current[0]);
+            if (resolved == null) {
                 Toast.makeText(this, "Это не папка Gothic II: нужны папки Data, _work и System.", Toast.LENGTH_LONG).show();
                 return;
             }
-            GameRoots.link(this, GAME_FOLDER, current[0]);
+            if (!resolved.equals(current[0])) {
+                Toast.makeText(this, "Найдена папка Gothic II внутри: " + resolved.getName(), Toast.LENGTH_SHORT).show();
+            }
+            GameRoots.link(this, GAME_FOLDER, resolved);
+            ensureFirstRunIni();
             dialog.dismiss();
             refreshStatus();
         });
@@ -1080,14 +1353,22 @@ public final class LauncherActivity extends Activity {
         askedAboutExit = true;
         String tail = Logs.tail(new File(WorkDir.current(this), "crash.log"), 1500);
         if (tail.isEmpty()) tail = Logs.tail(new File(WorkDir.current(this), "log.txt"), 1500);
-        themedDialog("Игра закрылась")
+        if (isActivityDead()) return;
+        AlertDialog.Builder cb = themedDialog("Игра закрылась")
                 .setMessage("Игра завершилась сразу после запуска.\n\n" + tail)
                 .setPositiveButton("Поделиться логом", (d, w) -> {
                     askedAboutExit = false;
                     Logs.share(this);
                 })
                 .setNegativeButton("Закрыть", (d, w) -> askedAboutExit = false)
-                .setOnCancelListener(d -> askedAboutExit = false)
-                .show();
+                .setOnCancelListener(d -> askedAboutExit = false);
+        if (!isSafeModeEnabled()) {
+            cb.setNeutralButton("Безопасный режим", (d, w) -> {
+                askedAboutExit = false;
+                applySafeMode(true);
+                Toast.makeText(this, "Безопасный режим включён. Попробуй запустить игру снова.", Toast.LENGTH_LONG).show();
+            });
+        }
+        cb.show();
     }
 }

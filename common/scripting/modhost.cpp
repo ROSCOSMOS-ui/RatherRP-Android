@@ -22,6 +22,7 @@ ModHost::ModHost() {
   JS_SetInterruptHandler(rt,interrupt,this);
   JS_SetModuleLoaderFunc(rt,normalizeModule,loadModule,this);
   now = steadyMs();
+  ownerThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
   }
 
 ModHost::~ModHost() {
@@ -342,6 +343,8 @@ void ModHost::emitTo(Mod& mod, const std::string& name, JSValueConst arg, bool h
   }
 
 bool ModHost::hasHandlers(std::string_view event) const {
+  if(std::this_thread::get_id() != ownerThread.load(std::memory_order_relaxed))
+    return false;
   for(auto& m:list) {
     if(!m->isRunning())
       continue;
@@ -353,6 +356,15 @@ bool ModHost::hasHandlers(std::string_view event) const {
   }
 
 void ModHost::emit(std::string_view event, const ArgBuilder& builder) {
+  if(std::this_thread::get_id() != ownerThread.load(std::memory_order_relaxed)) {
+    // Only defer parameterless events; lambdas with [&] captures cannot outlive caller stack.
+    if(!builder) {
+      std::lock_guard<std::mutex> lock(pendingMutex);
+      if(pendingEvents.size() < 256)
+        pendingEvents.push_back(PendingEvent{std::string(event), {}});
+      }
+    return;
+    }
   const std::string name(event);
   for(auto& m:list) {
     if(!m->isRunning())
@@ -405,6 +417,17 @@ void ModHost::runTimers(Mod& m) {
 
 void ModHost::tick(uint64_t nowMs) {
   now = nowMs;
+  ownerThread.store(std::this_thread::get_id(), std::memory_order_relaxed);
+  if(rt != nullptr)
+    JS_UpdateStackTop(rt);
+  std::vector<PendingEvent> queued;
+  {
+    std::lock_guard<std::mutex> lock(pendingMutex);
+    if(!pendingEvents.empty())
+      queued.swap(pendingEvents);
+  }
+  for(auto& ev : queued)
+    emit(ev.name, ev.builder);
   for(auto& m:list) {
     if(!m->isRunning())
       continue;

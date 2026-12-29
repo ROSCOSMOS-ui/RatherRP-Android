@@ -9,6 +9,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <atomic>
+#include <mutex>
+#include <thread>
 
 #include <quickjs.h>
 
@@ -187,6 +190,10 @@ class ModHost final {
     // --- frame
     void tick(uint64_t nowMs);
     uint64_t nowMs() const { return now; }
+    struct PendingEvent { std::string name; ArgBuilder builder; };
+    std::atomic<std::thread::id> ownerThread;
+    mutable std::mutex        pendingMutex;
+    std::vector<PendingEvent> pendingEvents;
 
     /// Calls handlers of the event in all running mods. arg creates the argument in the context of a mod.
     using ArgBuilder = std::function<JSValue(JSContext*)>;
