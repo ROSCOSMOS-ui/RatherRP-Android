@@ -190,10 +190,6 @@ class ModHost final {
     // --- frame
     void tick(uint64_t nowMs);
     uint64_t nowMs() const { return now; }
-    struct PendingEvent { std::string name; ArgBuilder builder; };
-    std::atomic<std::thread::id> ownerThread;
-    mutable std::mutex        pendingMutex;
-    std::vector<PendingEvent> pendingEvents;
 
     /// Calls handlers of the event in all running mods. arg creates the argument in the context of a mod.
     using ArgBuilder = std::function<JSValue(JSContext*)>;
@@ -262,6 +258,14 @@ class ModHost final {
     Mod*                               running  = nullptr;
     uint64_t                           deadline = 0;
     uint64_t                           now      = 0;
+
+    struct PendingEvent {
+      std::string name;
+      ArgBuilder  builder;
+      };
+    std::atomic<std::thread::id>       ownerThread;
+    mutable std::mutex                 pendingMutex;
+    std::vector<PendingEvent>          pendingEvents;
   };
 
 }
