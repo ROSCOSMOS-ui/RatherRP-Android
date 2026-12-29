@@ -5714,11 +5714,9 @@ bool Npc::isImmortal() const {
   }
 
 void Npc::setImmortal(bool on) {
-  const auto flag = static_cast<decltype(hnpc->flags)>(zenkit::NpcFlag::IMMORTAL);
-  if(on)
-    hnpc->flags = static_cast<decltype(hnpc->flags)>(hnpc->flags | flag);
-  else
-    hnpc->flags = static_cast<decltype(hnpc->flags)>(hnpc->flags & ~flag);
+  const int32_t cur = int32_t(hnpc->flags);
+  const int32_t imm = int32_t(zenkit::NpcFlag::IMMORTAL);
+  hnpc->flags = zenkit::NpcFlag(on ? (cur | imm) : (cur & ~imm));
   }
 
 void Npc::revive(int32_t hp) {
