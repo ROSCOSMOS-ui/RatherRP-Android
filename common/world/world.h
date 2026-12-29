@@ -141,6 +141,7 @@ class World final {
     /// Marvin (zstartrain, zstoprain): 1 the rain is on, 0 the rain is off, -1 the weather of the day
     void                 forceRain(int mode);
     void                 setDayTime(int32_t h,int32_t min);
+    void                 syncTime(int32_t day, int32_t h, int32_t min, bool resetRoutines = false);
     gtime                time() const;
 
     Focus                validateFocus(const Focus& def);

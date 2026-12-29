@@ -177,6 +177,7 @@ class GameScript final {
                                 const DamageCalculator::Damage& damage) -> DmaDamage;
     void         dmaDamageEnd(Npc& victim, DmaDamage& d);
     auto         questLog() const -> const QuestLog&;
+    auto         questLogMut() -> QuestLog& { return quests; }
     void         importOriginal(const zenkit::SaveState& st, Npc& hero);
     /// The chapter of the story (KAPITEL of the scripts), 0 when the scripts have none
     int          chapter() const;

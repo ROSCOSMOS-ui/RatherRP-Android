@@ -757,6 +757,8 @@ public final class RatherBridge {
             writeSettingInt(act, "ENGINE", "zEnvMappingEnabled", 0);
             writeSettingInt(act, "ENGINE", "zCloudShadowScale", 0);
             writeSettingInt(act, "ENGINE", "zWaterAniEnabled", 0);
+            writeSettingInt(act, "ENGINE", "zWindEnabled", 0);
+            writeSettingInt(act, "RENDERER_D3D", "zFogRadial", 0);
             writeSettingFloat(act, "INTERNAL", "texDetailIndex", "0.25");
         } else {
             writeSettingInt(act, "MOBILE", "safemode", 0);
@@ -772,6 +774,8 @@ public final class RatherBridge {
             writeSettingInt(act, "ENGINE", "zEnvMappingEnabled", 1);
             writeSettingInt(act, "ENGINE", "zCloudShadowScale", 1);
             writeSettingInt(act, "ENGINE", "zWaterAniEnabled", 1);
+            writeSettingInt(act, "ENGINE", "zWindEnabled", 1);
+            writeSettingInt(act, "RENDERER_D3D", "zFogRadial", 1);
             writeSettingFloat(act, "INTERNAL", "texDetailIndex", "1.0");
         }
     }
@@ -862,7 +866,66 @@ public final class RatherBridge {
         }
     }
 
+    private static int readIniInt(Activity act, String section, String key, int defVal) {
+        String s = readIniStr(act, section, key, "");
+        if (s == null || s.isEmpty()) return defVal;
+        try { return Integer.parseInt(s.trim()); } catch (NumberFormatException e) { return defVal; }
+    }
+
+    private static String sightLabel(int v) {
+        int pct = Math.max(20, Math.min(300, 20 + v * 20));
+        return pct + "%";
+    }
+
+    private static int nextSight(int v) {
+        int[] steps = {1, 2, 4, 6, 8, 11, 14};
+        for (int s : steps) if (s > v) return s;
+        return steps[0];
+    }
+
+    private static String texLabel(float v) {
+        if (v <= 0.35f) return "Низкое";
+        if (v <= 0.62f) return "Среднее";
+        if (v <= 0.87f) return "Высокое";
+        return "Оригинал";
+    }
+
+    private static String nextTex(float v) {
+        if (v <= 0.35f) return "0.5";
+        if (v <= 0.62f) return "0.75";
+        if (v <= 0.87f) return "1.0";
+        return "0.25";
+    }
+
+    private static String vobDistLabel(float v) {
+        if (v <= 0.55f) return "Мин. (40%)";
+        if (v <= 0.85f) return "Низк. (70%)";
+        if (v <= 1.25f) return "Норм. (100%)";
+        if (v <= 1.75f) return "Высок. (150%)";
+        return "Ультра (200%)";
+    }
+
+    private static String nextVobDist(float v) {
+        if (v <= 0.55f) return "0.7";
+        if (v <= 0.85f) return "1.0";
+        if (v <= 1.25f) return "1.5";
+        if (v <= 1.75f) return "2.0";
+        return "0.4";
+    }
+
+    private static String nextTone(float v) {
+        if (v < 0.40f) return "0.45";
+        if (v < 0.48f) return "0.50";
+        if (v < 0.55f) return "0.60";
+        if (v < 0.65f) return "0.70";
+        return "0.35";
+    }
+
     private static void showInGameSettings(final Activity act) {
+        showInGameSettings(act, 0);
+    }
+
+    private static void showInGameSettings(final Activity act, final int activeTab) {
         if (act == null || act.isFinishing()) return;
         final boolean safe = readMobileIni(act, "safemode", 0) != 0;
         final int rawRes   = readMobileIni(act, "resolution", 50);
@@ -874,10 +937,26 @@ public final class RatherBridge {
         final int refl     = readMobileIni(act, "reflections", 1);
         final int rain     = readMobileIni(act, "rain", 2);
         final int wet      = readMobileIni(act, "wetground", 2);
+        final int sight    = Math.max(0, Math.min(14, readIniInt(act, "PERFORMANCE", "sightValue", 4)));
+        final float vobD   = readIniFloat(act, "ENGINE", "zVobFarClipZScale", 1.0f);
+        final float texQ   = readIniFloat(act, "INTERNAL", "texDetailIndex", 1.0f);
+        final int envMap   = readIniInt(act, "ENGINE", "zEnvMappingEnabled", 1);
+        final int cloudSh  = readIniInt(act, "ENGINE", "zCloudShadowScale", 0);
+        final int wind     = readIniInt(act, "ENGINE", "zWindEnabled", 1);
+        final int sunRays  = readIniInt(act, "RENDERER_D3D", "zFogRadial", 1);
+        final float bright = readIniFloat(act, "VIDEO", "zVidBrightness", 0.5f);
+        final float gamma  = readIniFloat(act, "VIDEO", "zVidGamma", 0.5f);
+
+        final int subNpc   = readIniInt(act, "GAME", "subTitles", 1);
+        final int subHero  = readIniInt(act, "GAME", "subTitlesPlayer", 1);
         final int rawBtn   = readMobileIni(act, "buttons", 120);
         final int btn      = (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120;
         final int rawOpa   = readMobileIni(act, "opacity", 100);
         final int opa      = (rawOpa >= 20 && rawOpa <= 100) ? rawOpa : 100;
+        final int rawGui   = readMobileIni(act, "gui", 100);
+        final int gui      = (rawGui >= 60 && rawGui <= 160) ? rawGui : 100;
+        final int rawDlg   = readMobileIni(act, "dialogsize", 90);
+        final int dlgSz    = (rawDlg >= 50 && rawDlg <= 150) ? rawDlg : 90;
         final int rawSens  = readMobileIni(act, "sensitivity", 100);
         final int sens     = (rawSens >= 60 && rawSens <= 180) ? rawSens : 100;
         final int vib      = readMobileIni(act, "vibration", 1);
@@ -885,126 +964,197 @@ public final class RatherBridge {
         final int lock     = readMobileIni(act, "autolock", 0);
         final int rawCsz   = readMobileIni(act, "chatsize", 100);
         final int csz      = (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100;
-        final int sfxPct   = Math.round(Math.max(0f, Math.min(1f, readIniFloat(act, "SOUND", "soundVolume", 1.0f))) * 100f);
-        final int musPct   = Math.round(Math.max(0f, Math.min(1f, readIniFloat(act, "SOUND", "musicVolume", 0.8f))) * 100f);
+
+        final int sfxOn    = readIniInt(act, "SOUND", "soundEnabled", 1);
+        final int musOn    = readIniInt(act, "SOUND", "musicEnabled", 1);
+        final int sfxPct   = Math.round(Math.max(0f, Math.min(1f, readIniFloat(act, "SOUND", "soundVolume", 0.5f))) * 100f);
+        final int musPct   = Math.round(Math.max(0f, Math.min(1f, readIniFloat(act, "SOUND", "musicVolume", 0.5f))) * 100f);
 
         final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
         final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
 
-        LinearLayout root = new LinearLayout(act);
+        final LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(act, 20), dp(act, 16), dp(act, 20), dp(act, 14));
-        root.setBackground(box(COL_BG, COL_STROKE, dp(act, 8), dp(act, 1)));
+        root.setPadding(dp(act, 16), dp(act, 14), dp(act, 16), dp(act, 14));
+        root.setBackground(box(act, COL_BG_CARD, COL_BORDER_BRIGHT, 1.0f, 4));
 
-        TextView tvTitle = new TextView(act);
-        tvTitle.setText("НАСТРОЙКИ RATHER");
-        tvTitle.setTextSize(17.5f);
-        tvTitle.setTypeface(font(act, true));
-        tvTitle.setTextColor(COL_GOLD);
-        tvTitle.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.addView(tvTitle);
+        final TextView title = new TextView(act);
+        title.setText("НАСТРОЙКИ RATHER");
+        title.setTextColor(COL_GOLD);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        title.setTypeface(font(act, true));
+        title.setGravity(Gravity.CENTER_HORIZONTAL);
+        title.setLetterSpacing(0.08f);
+        root.addView(title);
 
-        TextView tvSub = new TextView(act);
-        tvSub.setText("Применяются сразу и сохраняются автоматически");
-        tvSub.setTextSize(11.5f);
-        tvSub.setTextColor(COL_MUTED);
-        tvSub.setGravity(Gravity.CENTER_HORIZONTAL);
-        tvSub.setPadding(0, dp(act, 2), 0, dp(act, 10));
-        root.addView(tvSub);
+        final TextView sub = new TextView(act);
+        sub.setText("Все настройки применяются сразу и сохраняются в Gothic.ini");
+        sub.setTextColor(COL_SILVER);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        sub.setTypeface(font(act, false));
+        sub.setGravity(Gravity.CENTER_HORIZONTAL);
+        sub.setPadding(0, dp(act, 2), 0, dp(act, 8));
+        root.addView(sub);
 
         final AlertDialog dlg = new AlertDialog.Builder(act)
                 .setView(root)
                 .setCancelable(true)
                 .create();
 
-        ScrollView sv = new ScrollView(act);
-        LinearLayout list = new LinearLayout(act);
-        list.setOrientation(LinearLayout.VERTICAL);
-        sv.addView(list);
-        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, dp(act, 210));
-        svp.setMargins(0, 0, 0, dp(act, 12));
-        root.addView(sv, svp);
+        // Tab pills row: Графика | Игра и субтитры | Звук
+        final LinearLayout tabsRow = new LinearLayout(act);
+        tabsRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] tabTitles = {"Графика", "Игра и HUD", "Звук"};
+        for (int ti = 0; ti < tabTitles.length; ++ti) {
+            final int tabIdx = ti;
+            final boolean sel = (activeTab == tabIdx);
+            final Button tb = new Button(act);
+            tb.setText(tabTitles[ti]);
+            tb.setAllCaps(false);
+            tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            tb.setTypeface(font(act, sel));
+            tb.setTextColor(sel ? COL_BG_OBSIDIAN : COL_IVORY);
+            tb.setBackground(rippleBox(act, sel ? COL_GOLD : COL_BG_ELEV, sel ? COL_GOLD : COL_BORDER, 0.8f, 3));
+            tb.setPadding(dp(act, 6), dp(act, 6), dp(act, 6), dp(act, 6));
+            tb.setMinHeight(0); tb.setMinimumHeight(0);
+            pressAnim(tb);
+            tb.setOnClickListener(v -> {
+                dlg.dismiss();
+                showInGameSettings(act, tabIdx);
+            });
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (ti > 0) tlp.leftMargin = dp(act, 6);
+            tabsRow.addView(tb, tlp);
+        }
+        LinearLayout.LayoutParams trLp = new LinearLayout.LayoutParams(-1, -2);
+        trLp.bottomMargin = dp(act, 8);
+        root.addView(tabsRow, trLp);
 
-        final String[] labels = {
-            "Безопасный режим: " + (safe ? "ВКЛ (мин. графика)" : "Выкл"),
-            "3D-разрешение: " + res + "%",
-            "Тени: " + shadowLabel(sh),
-            "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
-            "Лимит FPS: " + fps,
-            "Отражения воды: " + (refl != 0 ? "Вкл" : "Выкл"),
-            "Дождь: " + rainNames[Math.max(0, Math.min(3, rain))],
-            "Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))],
-            "Размер кнопок: " + btn + "%",
-            "Прозрачность кнопок: " + opa + "%",
-            "Чувствительность: " + sens + "%",
-            "Вибрация: " + (vib != 0 ? "Вкл" : "Выкл"),
-            "Кнопки стрейфа: " + (strf != 0 ? "Вкл" : "Выкл"),
-            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл"),
-            "Размер шрифта чата: " + csz + "%",
-            "Громкость звуков: " + sfxPct + "%",
-            "Громкость музыки: " + musPct + "%"
+        final ScrollView scroll = new ScrollView(act);
+        final LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list, new ViewGroup.LayoutParams(-1, -2));
+
+        final Runnable reopen = () -> {
+            dlg.dismiss();
+            showInGameSettings(act, activeTab);
         };
 
-        for (int i = 0; i < labels.length; ++i) {
-            final int which = i;
-            Button row = new Button(act);
-            row.setText(labels[i]);
-            row.setAllCaps(false);
-            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            row.setTextSize(14f);
-            row.setTypeface(font(act, which == 0));
-            row.setTextColor(which == 0 && safe ? COL_GOLD : COL_TEXT);
-            row.setBackground(rippleBox(which == 0 && safe ? COL_ACCENT : COL_CARD, which == 0 && safe ? COL_GOLD : COL_STROKE, dp(act, 6), dp(act, 1)));
-            row.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
-            row.setMinHeight(0); row.setMinimumHeight(0);
-            pressAnim(row);
-            row.setOnClickListener(v -> {
-                if (which == 0) {
-                    applySafeModeLive(act, !safe);
-                } else {
-                    if (safe && which <= 7) writeMobileIni(act, "safemode", 0);
-                    if (which == 1) writeMobileIni(act, "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
-                    else if (which == 2) writeMobileIni(act, "shadows", nextShadow(sh));
-                    else if (which == 3) writeMobileIni(act, "effects", ssao != 0 ? 0 : 1);
-                    else if (which == 4) writeMobileIni(act, "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
-                    else if (which == 5) writeMobileIni(act, "reflections", refl != 0 ? 0 : 1);
-                    else if (which == 6) writeMobileIni(act, "rain", (rain + 1) % 4);
-                    else if (which == 7) writeMobileIni(act, "wetground", (wet + 1) % 3);
-                    else if (which == 8) writeMobileIni(act, "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
-                    else if (which == 9) writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
-                    else if (which == 10) writeMobileIni(act, "sensitivity", sens >= 180 ? 60 : sens + 20);
-                    else if (which == 11) writeMobileIni(act, "vibration", vib != 0 ? 0 : 1);
-                    else if (which == 12) writeMobileIni(act, "strafe", strf != 0 ? 0 : 1);
-                    else if (which == 13) writeMobileIni(act, "autolock", lock != 0 ? 0 : 1);
-                    else if (which == 14) {
-                        int nextCsz = csz >= 150 ? 70 : csz + 10;
-                        writeMobileIni(act, "chatsize", nextCsz);
-                        nativeOnChatSizeChanged(nextCsz);
-                    } else if (which == 15) {
-                        int nextSfx = sfxPct >= 100 ? 0 : sfxPct + 25;
-                        writeSettingInt(act, "SOUND", "soundEnabled", nextSfx > 0 ? 1 : 0);
-                        writeSettingFloat(act, "SOUND", "soundVolume", String.format(java.util.Locale.US, "%.2f", nextSfx / 100.0f));
-                    } else if (which == 16) {
-                        int nextMus = musPct >= 100 ? 0 : musPct + 25;
-                        writeSettingInt(act, "SOUND", "musicEnabled", nextMus > 0 ? 1 : 0);
-                        writeSettingFloat(act, "SOUND", "musicVolume", String.format(java.util.Locale.US, "%.2f", nextMus / 100.0f));
-                    }
-                }
-                dlg.dismiss();
-                showInGameSettings(act);
+        final java.util.function.BiConsumer<String, Runnable> addRow = (label, action) -> {
+            final Button b = new Button(act);
+            b.setText(label);
+            b.setAllCaps(false);
+            b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            b.setTextColor(COL_IVORY);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            b.setTypeface(font(act, false));
+            b.setBackground(rippleBox(act, COL_BG_ELEV, COL_BORDER, 0.8f, 3));
+            b.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
+            b.setMinHeight(0); b.setMinimumHeight(0);
+            pressAnim(b);
+            b.setOnClickListener(v -> {
+                action.run();
+                reopen.run();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.setMargins(0, 0, 0, dp(act, 6));
-            list.addView(row, lp);
+            lp.bottomMargin = dp(act, 5);
+            list.addView(b, lp);
+        };
+
+        final java.util.function.Consumer<String> addSection = (hdr) -> {
+            final TextView tv = new TextView(act);
+            tv.setText(hdr);
+            tv.setTextColor(COL_GOLD);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            tv.setTypeface(font(act, true));
+            tv.setLetterSpacing(0.08f);
+            tv.setPadding(dp(act, 2), dp(act, 8), 0, dp(act, 4));
+            list.addView(tv);
+        };
+
+        if (activeTab == 0) {
+            final Button safeBtn = new Button(act);
+            safeBtn.setText("Безопасный режим: " + (safe ? "ВКЛ (мин. графика)" : "Выкл"));
+            safeBtn.setAllCaps(false);
+            safeBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            safeBtn.setTextColor(safe ? COL_IVORY_BRIGHT : COL_GOLD);
+            safeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            safeBtn.setTypeface(font(act, true));
+            safeBtn.setBackground(rippleBox(act, safe ? 0xFF281917 : COL_BG_ELEV, safe ? COL_CRIMSON : COL_BORDER_BRIGHT, 1.0f, 3));
+            safeBtn.setPadding(dp(act, 14), dp(act, 10), dp(act, 14), dp(act, 10));
+            safeBtn.setMinHeight(0); safeBtn.setMinimumHeight(0);
+            pressAnim(safeBtn);
+            safeBtn.setOnClickListener(v -> {
+                applySafeModeLive(act, !safe);
+                Toast.makeText(act, !safe ? "Безопасный режим включён" : "Безопасный режим выключен", Toast.LENGTH_SHORT).show();
+                reopen.run();
+            });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+            slp.bottomMargin = dp(act, 6);
+            list.addView(safeBtn, slp);
+
+            final Runnable clearSafe = () -> { if (safe) writeSettingInt(act, "MOBILE", "safemode", 0); };
+
+            addSection.accept("ОСНОВНАЯ ГРАФИКА И МИР");
+            addRow.accept("3D-разрешение: " + res + "%", () -> { clearSafe.run(); writeMobileIni(act, "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25); });
+            addRow.accept("Прорисовка мира: " + sightLabel(sight), () -> { clearSafe.run(); writeSettingInt(act, "PERFORMANCE", "sightValue", nextSight(sight)); });
+            addRow.accept("Прорисовка объектов: " + vobDistLabel(vobD), () -> { clearSafe.run(); writeSettingFloat(act, "ENGINE", "zVobFarClipZScale", nextVobDist(vobD)); });
+            addRow.accept("Качество текстур: " + texLabel(texQ), () -> { clearSafe.run(); writeSettingFloat(act, "INTERNAL", "texDetailIndex", nextTex(texQ)); });
+            addRow.accept("Тени: " + shadowLabel(sh), () -> { clearSafe.run(); writeMobileIni(act, "shadows", nextShadow(sh)); });
+            addRow.accept("Лимит FPS: " + fps, () -> { clearSafe.run(); writeMobileIni(act, "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30); });
+
+            addSection.accept("ЭФФЕКТЫ И ОСВЕЩЕНИЕ");
+            addRow.accept("SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"), () -> { clearSafe.run(); writeMobileIni(act, "effects", ssao != 0 ? 0 : 1); });
+            addRow.accept("Отражения воды: " + (refl != 0 ? "Вкл" : "Выкл"), () -> { clearSafe.run(); writeMobileIni(act, "reflections", refl != 0 ? 0 : 1); });
+            addRow.accept("Отражения окружения: " + (envMap != 0 ? "Вкл" : "Выкл"), () -> { clearSafe.run(); writeSettingInt(act, "ENGINE", "zEnvMappingEnabled", envMap != 0 ? 0 : 1); });
+            addRow.accept("Тени облаков: " + (cloudSh != 0 ? "Вкл" : "Выкл"), () -> { clearSafe.run(); writeSettingInt(act, "ENGINE", "zCloudShadowScale", cloudSh != 0 ? 0 : 1); });
+            addRow.accept("Ветер и листва: " + (wind != 0 ? "Вкл" : "Выкл"), () -> { clearSafe.run(); writeSettingInt(act, "ENGINE", "zWindEnabled", wind != 0 ? 0 : 1); });
+            addRow.accept("Лучи солнца: " + (sunRays != 0 ? "Вкл" : "Выкл"), () -> { clearSafe.run(); writeSettingInt(act, "RENDERER_D3D", "zFogRadial", sunRays != 0 ? 0 : 1); });
+            addRow.accept("Дождь: " + rainNames[Math.max(0, Math.min(3, rain))], () -> { clearSafe.run(); writeMobileIni(act, "rain", (rain + 1) % 4); });
+            addRow.accept("Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))], () -> { clearSafe.run(); writeMobileIni(act, "wetground", (wet + 1) % 3); });
+            addRow.accept("Яркость: " + Math.round(bright * 100f) + "%", () -> writeSettingFloat(act, "VIDEO", "zVidBrightness", nextTone(bright)));
+            addRow.accept("Гамма: " + Math.round(gamma * 100f) + "%", () -> writeSettingFloat(act, "VIDEO", "zVidGamma", nextTone(gamma)));
+        } else if (activeTab == 1) {
+            addSection.accept("СУБТИТРЫ (ОРИГ. ИГРА)");
+            addRow.accept("Субтитры диалогов NPC: " + (subNpc != 0 ? "Вкл" : "Выкл"), () -> writeSettingInt(act, "GAME", "subTitles", subNpc != 0 ? 0 : 1));
+            addRow.accept("Субтитры реплик героя: " + (subHero != 0 ? "Вкл" : "Выкл"), () -> writeSettingInt(act, "GAME", "subTitlesPlayer", subHero != 0 ? 0 : 1));
+
+            addSection.accept("ИНТЕРФЕЙС И УПРАВЛЕНИЕ");
+            addRow.accept("Размер шрифта чата: " + csz + "%", () -> writeMobileIni(act, "chatsize", csz >= 150 ? 70 : csz + 10));
+            addRow.accept("Масштаб интерфейса: " + gui + "%", () -> writeMobileIni(act, "gui", gui >= 160 ? 60 : gui + 20));
+            addRow.accept("Размер диалогов: " + dlgSz + "%", () -> writeMobileIni(act, "dialogsize", dlgSz < 90 ? 90 : dlgSz < 110 ? 110 : dlgSz < 130 ? 130 : 70));
+            addRow.accept("Размер кнопок: " + btn + "%", () -> writeMobileIni(act, "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60));
+            addRow.accept("Прозрачность кнопок: " + opa + "%", () -> writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30));
+            addRow.accept("Чувствительность камеры: " + sens + "%", () -> writeMobileIni(act, "sensitivity", sens >= 180 ? 60 : sens + 20));
+            addRow.accept("Кнопки стрейфа: " + (strf != 0 ? "Вкл" : "Выкл"), () -> writeMobileIni(act, "strafe", strf != 0 ? 0 : 1));
+            addRow.accept("Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл"), () -> writeMobileIni(act, "autolock", lock != 0 ? 0 : 1));
+            addRow.accept("Вибрация: " + (vib != 0 ? "Вкл" : "Выкл"), () -> writeMobileIni(act, "vibration", vib != 0 ? 0 : 1));
+        } else {
+            addSection.accept("ЗВУК И МУЗЫКА");
+            addRow.accept("Звуки игры: " + (sfxOn != 0 ? "Вкл" : "Выкл"), () -> writeSettingInt(act, "SOUND", "soundEnabled", sfxOn != 0 ? 0 : 1));
+            addRow.accept("Громкость звуков: " + sfxPct + "%", () -> {
+                int next = sfxPct >= 100 ? 0 : Math.min(100, ((sfxPct / 10) + 1) * 10);
+                writeSettingFloat(act, "SOUND", "soundVolume", String.format(java.util.Locale.US, "%.2f", next / 100f));
+            });
+            addRow.accept("Музыка: " + (musOn != 0 ? "Вкл" : "Выкл"), () -> writeSettingInt(act, "SOUND", "musicEnabled", musOn != 0 ? 0 : 1));
+            addRow.accept("Громкость музыки: " + musPct + "%", () -> {
+                int next = musPct >= 100 ? 0 : Math.min(100, ((musPct / 10) + 1) * 10);
+                writeSettingFloat(act, "SOUND", "musicVolume", String.format(java.util.Locale.US, "%.2f", next / 100f));
+            });
         }
 
-        Button backBtn = new Button(act);
+        LinearLayout.LayoutParams scrollLp = new LinearLayout.LayoutParams(-1, dp(act, 290));
+        scrollLp.bottomMargin = dp(act, 10);
+        root.addView(scroll, scrollLp);
+
+        final Button backBtn = new Button(act);
         backBtn.setText("Назад в меню");
         backBtn.setAllCaps(false);
-        backBtn.setTextColor(COL_TEXT);
+        backBtn.setTextColor(COL_SILVER);
+        backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         backBtn.setTypeface(font(act, true));
-        backBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 6), dp(act, 1)));
-        backBtn.setPadding(dp(act, 16), dp(act, 9), dp(act, 16), dp(act, 9));
+        backBtn.setBackground(rippleBox(act, COL_BG_OBSIDIAN, COL_BORDER, 0.8f, 3));
+        backBtn.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
         backBtn.setMinHeight(0); backBtn.setMinimumHeight(0);
         pressAnim(backBtn);
         backBtn.setOnClickListener(v -> {

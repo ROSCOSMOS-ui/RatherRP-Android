@@ -252,16 +252,44 @@ function applyWorldSnapshot(msg) {
   }
 }
 
+let worldEnvInitialized = false;
+let lastRainState = -1;
+
 function applyWorldEnv(envMsg) {
   if (!envMsg) return;
   try {
-    if (world && typeof world.setTime === "function" && Number.isFinite(envMsg.hour)) {
-      world.setTime(envMsg.hour, envMsg.minute || 0);
+    if (world && Number.isFinite(envMsg.hour)) {
+      const sDay = Number.isFinite(envMsg.day) ? Math.max(0, Math.trunc(envMsg.day)) : 1;
+      const sHour = Math.max(0, Math.min(23, Math.trunc(envMsg.hour)));
+      const sMin = Math.max(0, Math.min(59, Math.trunc(envMsg.minute || 0)));
+      let needSync = !worldEnvInitialized || !!envMsg.manual;
+      if (!needSync && typeof world.time === "function") {
+        const cur = world.time();
+        if (cur && Number.isFinite(cur.hour)) {
+          const curTotal = (Math.trunc(cur.day || 0) * 1440) + (Math.trunc(cur.hour) * 60) + Math.trunc(cur.minute || 0);
+          const srvTotal = (sDay * 1440) + (sHour * 60) + sMin;
+          if (Math.abs(srvTotal - curTotal) >= 3) needSync = true;
+        } else {
+          needSync = true;
+        }
+      }
+      if (needSync) {
+        if (typeof world.syncTime === "function") {
+          world.syncTime(sDay, sHour, sMin, false);
+        } else if (typeof world.setTime === "function") {
+          world.setTime(sHour, sMin, sDay, false);
+        }
+        worldEnvInitialized = true;
+      }
     }
   } catch (_) {}
   try {
     if (typeof debug !== "undefined" && typeof debug.rain === "function" && envMsg.rain !== undefined) {
-      debug.rain(envMsg.rain ? 1 : 0);
+      const rainOn = envMsg.rain ? 1 : 0;
+      if (rainOn !== lastRainState) {
+        lastRainState = rainOn;
+        debug.rain(rainOn);
+      }
     }
   } catch (_) {}
 }
@@ -405,6 +433,111 @@ function pollKnownInfos() {
     }
     if (newly.length > 0) {
       sendMsg({ t: "known_infos_add", keys: newly });
+    }
+  } catch (_) {}
+}
+
+const lastQuestHashMap = new Map();
+const lastPlayerStoryVars = new Map();
+let playerQuestSymbols = null;
+
+function discoverPlayerQuestSymbols() {
+  if (playerQuestSymbols !== null) return;
+  const set = new Set(["KAPITEL"]);
+  if (typeof debug !== "undefined" && typeof debug.symbols === "function") {
+    for (const pref of ["MIS_", "KNOWS_"]) {
+      try {
+        const found = debug.symbols(pref, 400) || [];
+        for (const row of found) {
+          const name = Array.isArray(row) ? row[0] : (row && row.name ? row.name : String(row));
+          if (name && name.startsWith(pref)) set.add(name);
+        }
+      } catch (_) {}
+    }
+  }
+  playerQuestSymbols = Array.from(set);
+  for (const sym of playerQuestSymbols) {
+    try {
+      const v = debug.symbol(sym);
+      if (Number.isFinite(Number(v))) lastPlayerStoryVars.set(sym, Math.trunc(Number(v)));
+    } catch (_) {}
+  }
+}
+
+function restorePlayerQuests(pr) {
+  lastQuestHashMap.clear();
+  if (pr && Array.isArray(pr.quests) && pr.quests.length > 0) {
+    try {
+      if (typeof world !== "undefined" && typeof world.setQuests === "function") {
+        world.setQuests(pr.quests);
+      }
+    } catch (_) {}
+    for (const q of pr.quests) {
+      if (!q || !q.name) continue;
+      const entries = Array.isArray(q.entries) ? q.entries : [];
+      const h = `${q.section || 0}|${q.status || 1}|${entries.length}|${entries[entries.length - 1] || ""}`;
+      lastQuestHashMap.set(String(q.name), h);
+    }
+  }
+  discoverPlayerQuestSymbols();
+  if (pr && Array.isArray(pr.story_vars) && pr.story_vars.length > 0 && typeof debug !== "undefined" && typeof debug.setSymbol === "function") {
+    for (const sv of pr.story_vars) {
+      if (!sv || !sv.key) continue;
+      const v = Math.trunc(Number(sv.value) || 0);
+      try {
+        debug.setSymbol(sv.key, v);
+        lastPlayerStoryVars.set(sv.key, v);
+      } catch (_) {}
+    }
+  }
+}
+
+function pollPlayerQuests() {
+  if (!connected || !invSyncedOnce) return;
+  try {
+    if (typeof world !== "undefined" && typeof world.quests === "function") {
+      const list = world.quests() || [];
+      const changed = [];
+      for (let i = 0; i < list.length; i++) {
+        const q = list[i];
+        if (!q || !q.name) continue;
+        const entries = Array.isArray(q.entries) ? q.entries : [];
+        const h = `${q.section || 0}|${q.status || 1}|${entries.length}|${entries[entries.length - 1] || ""}`;
+        if (lastQuestHashMap.get(q.name) !== h) {
+          lastQuestHashMap.set(q.name, h);
+          changed.push({
+            name: q.name,
+            section: q.section || 0,
+            status: q.status || 1,
+            entries,
+          });
+        }
+      }
+      if (changed.length > 0) {
+        sendMsg({ t: "quest_sync", quests: changed });
+      }
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof debug !== "undefined" && typeof debug.symbol === "function") {
+      discoverPlayerQuestSymbols();
+      const updates = [];
+      for (const sym of playerQuestSymbols) {
+        try {
+          const v = debug.symbol(sym);
+          const n = Math.trunc(Number(v));
+          if (!Number.isFinite(n)) continue;
+          const prev = lastPlayerStoryVars.has(sym) ? lastPlayerStoryVars.get(sym) : 0;
+          if (n !== prev && (sym !== "KAPITEL" || n > prev)) {
+            lastPlayerStoryVars.set(sym, n);
+            updates.push({ key: sym, value: n });
+          }
+        } catch (_) {}
+      }
+      if (updates.length > 0) {
+        sendMsg({ t: "player_story_sync", updates });
+      }
     }
   } catch (_) {}
 }
@@ -684,6 +817,7 @@ events.on("net:message", (e) => {
             }
           } catch (_) {}
         }
+        restorePlayerQuests(pr);
       }
       break;
     }
@@ -1305,6 +1439,7 @@ events.on("tick", ({ dt, time }) => {
     lastStoryPoll = time;
     pollStoryProgress();
     pollKnownInfos();
+    pollPlayerQuests();
   }
 
   if (time - lastNpcSent >= NPC_SEND_MS) {

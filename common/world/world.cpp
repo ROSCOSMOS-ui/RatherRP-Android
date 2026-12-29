@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "world.h"
 #include "world/objects/vob.h"
 
@@ -558,6 +559,15 @@ void World::setDayTime(int32_t h, int32_t min) {
     game.setTime(gtime(day+1,h,min));
     }
   wobj.resetPositionToTA();
+  }
+
+void World::syncTime(int32_t day, int32_t h, int32_t min, bool resetRoutines) {
+  const int32_t d  = std::max<int32_t>(0, day);
+  const int32_t hh = std::clamp<int32_t>(h, 0, 23);
+  const int32_t mm = std::clamp<int32_t>(min, 0, 59);
+  game.setTime(gtime(d, hh, mm));
+  if(resetRoutines)
+    wobj.resetPositionToTA();
   }
 
 gtime World::time() const {

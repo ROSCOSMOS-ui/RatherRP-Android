@@ -891,6 +891,8 @@ public final class LauncherActivity extends Activity {
             writeIniInt("ENGINE", "zEnvMappingEnabled", 0);
             writeIniInt("ENGINE", "zCloudShadowScale", 0);
             writeIniInt("ENGINE", "zWaterAniEnabled", 0);
+            writeIniInt("ENGINE", "zWindEnabled", 0);
+            writeIniInt("RENDERER_D3D", "zFogRadial", 0);
             writeIniStr("INTERNAL", "texDetailIndex", "0.25");
             writeIniInt("GAME", "playLogoVideos", 0);
         } else {
@@ -908,6 +910,8 @@ public final class LauncherActivity extends Activity {
             writeIniInt("ENGINE", "zEnvMappingEnabled", 1);
             writeIniInt("ENGINE", "zCloudShadowScale", 1);
             writeIniInt("ENGINE", "zWaterAniEnabled", 1);
+            writeIniInt("ENGINE", "zWindEnabled", 1);
+            writeIniInt("RENDERER_D3D", "zFogRadial", 1);
             writeIniStr("INTERNAL", "texDetailIndex", "1.0");
             writeIniInt("GAME", "playLogoVideos", 0);
         }
@@ -943,8 +947,9 @@ public final class LauncherActivity extends Activity {
         final boolean safe = isSafeModeEnabled();
         final String[] items = {
             "Безопасный режим: " + (safe ? "ВКЛ (мин. графика)" : "Выкл"),
-            "Графика",
-            "Управление и интерфейс",
+            "Графика и мир (ориг. + порт)",
+            "Игра, субтитры и управление",
+            "Звук и музыка",
             "Папка Gothic II",
             "Драйвер GPU",
             "Для разработчиков (Тест)"
@@ -961,9 +966,10 @@ public final class LauncherActivity extends Activity {
                     }
                     else if (which == 1) showGraphicsSettings();
                     else if (which == 2) showControlsSettings();
-                    else if (which == 3) pickFolder();
-                    else if (which == 4) showGpuDriver();
-                    else if (which == 5) showDevSettings();
+                    else if (which == 3) showAudioSettings();
+                    else if (which == 4) pickFolder();
+                    else if (which == 5) showGpuDriver();
+                    else if (which == 6) showDevSettings();
                 })
                 .setNegativeButton("Закрыть", null)
                 .show();
@@ -1000,44 +1006,127 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    private float readIniFloat(String section, String key, float defVal) {
+        String s = readIniStr(section, key, "");
+        if (s == null || s.isEmpty()) return defVal;
+        try { return Float.parseFloat(s.trim()); } catch (NumberFormatException e) { return defVal; }
+    }
+
+    private static String sightLabel(int v) {
+        return Math.max(20, Math.min(300, 20 + v * 20)) + "%";
+    }
+
+    private static int nextSight(int v) {
+        int[] steps = {1, 2, 4, 6, 8, 11, 14};
+        for (int s : steps) if (s > v) return s;
+        return steps[0];
+    }
+
+    private static String texLabel(float v) {
+        if (v <= 0.35f) return "Низкое";
+        if (v <= 0.62f) return "Среднее";
+        if (v <= 0.87f) return "Высокое";
+        return "Оригинал";
+    }
+
+    private static String nextTex(float v) {
+        if (v <= 0.35f) return "0.5";
+        if (v <= 0.62f) return "0.75";
+        if (v <= 0.87f) return "1.0";
+        return "0.25";
+    }
+
+    private static String vobDistLabel(float v) {
+        if (v <= 0.55f) return "Мин. (40%)";
+        if (v <= 0.85f) return "Низк. (70%)";
+        if (v <= 1.25f) return "Норм. (100%)";
+        if (v <= 1.75f) return "Высок. (150%)";
+        return "Ультра (200%)";
+    }
+
+    private static String nextVobDist(float v) {
+        if (v <= 0.55f) return "0.7";
+        if (v <= 0.85f) return "1.0";
+        if (v <= 1.25f) return "1.5";
+        if (v <= 1.75f) return "2.0";
+        return "0.4";
+    }
+
+    private static String nextTone(float v) {
+        if (v < 0.40f) return "0.45";
+        if (v < 0.48f) return "0.50";
+        if (v < 0.55f) return "0.60";
+        if (v < 0.65f) return "0.70";
+        return "0.35";
+    }
+
     private void showGraphicsSettings() {
         if (isActivityDead()) return;
         final boolean safe = isSafeModeEnabled();
-        final int rawRes = readIniInt("MOBILE", "resolution", 50);
-        final int res  = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
-        final int sh   = sanitizeShadow(readIniInt("MOBILE", "shadows", 256));
-        final int ssao = readIniInt("MOBILE", "effects", 0);
-        final int rawFps = readIniInt("MOBILE", "fps", 30);
-        final int fps  = (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30;
-        final int refl = readIniInt("MOBILE", "reflections", 1);
-        final int rain = readIniInt("MOBILE", "rain", 2);
-        final int wet  = readIniInt("MOBILE", "wetground", 2);
+        final int rawRes   = readIniInt("MOBILE", "resolution", 50);
+        final int res      = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
+        final int sh       = sanitizeShadow(readIniInt("MOBILE", "shadows", 256));
+        final int ssao     = readIniInt("MOBILE", "effects", 0);
+        final int rawFps   = readIniInt("MOBILE", "fps", 30);
+        final int fps      = (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30;
+        final int refl     = readIniInt("MOBILE", "reflections", 1);
+        final int rain     = readIniInt("MOBILE", "rain", 2);
+        final int wet      = readIniInt("MOBILE", "wetground", 2);
+        final int sight    = Math.max(0, Math.min(14, readIniInt("PERFORMANCE", "sightValue", 4)));
+        final float vobD   = readIniFloat("ENGINE", "zVobFarClipZScale", 1.0f);
+        final float texQ   = readIniFloat("INTERNAL", "texDetailIndex", 1.0f);
+        final int envMap   = readIniInt("ENGINE", "zEnvMappingEnabled", 1);
+        final int cloudSh  = readIniInt("ENGINE", "zCloudShadowScale", 0);
+        final int wind     = readIniInt("ENGINE", "zWindEnabled", 1);
+        final int sunRays  = readIniInt("RENDERER_D3D", "zFogRadial", 1);
+        final float bright = readIniFloat("VIDEO", "zVidBrightness", 0.5f);
+        final float gamma  = readIniFloat("VIDEO", "zVidGamma", 0.5f);
         final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
         final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
         final String[] items = {
             "Безопасный режим: " + (safe ? "ВКЛ" : "Выкл"),
             "3D-разрешение: " + res + "%",
+            "Прорисовка мира: " + sightLabel(sight),
+            "Прорисовка объектов: " + vobDistLabel(vobD),
+            "Качество текстур: " + texLabel(texQ),
             "Тени: " + shadowLabel(sh),
-            "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
             "Лимит FPS: " + fps,
+            "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
             "Отражения воды: " + (refl != 0 ? "Вкл" : "Выкл"),
+            "Отражения окружения: " + (envMap != 0 ? "Вкл" : "Выкл"),
+            "Тени облаков: " + (cloudSh != 0 ? "Вкл" : "Выкл"),
+            "Ветер и листва: " + (wind != 0 ? "Вкл" : "Выкл"),
+            "Лучи солнца: " + (sunRays != 0 ? "Вкл" : "Выкл"),
             "Дождь: " + rainNames[Math.max(0, Math.min(3, rain))],
-            "Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))]
+            "Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))],
+            "Яркость: " + Math.round(bright * 100f) + "%",
+            "Гамма: " + Math.round(gamma * 100f) + "%"
         };
-        themedDialog("Настройки графики")
+        themedDialog("Графика и мир")
                 .setItems(items, (d, which) -> {
                     if (which == 0) {
                         applySafeMode(!safe);
                     } else {
-                        if (safe) writeIniInt("MOBILE", "version", 12);
-            writeIniInt("MOBILE", "safemode", 0);
+                        if (safe && which < 15) {
+                            writeIniInt("MOBILE", "version", 12);
+                            writeIniInt("MOBILE", "safemode", 0);
+                        }
                         if (which == 1) writeIniInt("MOBILE", "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
-                        else if (which == 2) writeIniInt("MOBILE", "shadows", nextShadow(sh));
-                        else if (which == 3) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);
-                        else if (which == 4) writeIniInt("MOBILE", "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
-                        else if (which == 5) writeIniInt("MOBILE", "reflections", refl != 0 ? 0 : 1);
-                        else if (which == 6) writeIniInt("MOBILE", "rain", (rain + 1) % 4);
-                        else if (which == 7) writeIniInt("MOBILE", "wetground", (wet + 1) % 3);
+                        else if (which == 2) writeIniInt("PERFORMANCE", "sightValue", nextSight(sight));
+                        else if (which == 3) writeIniStr("ENGINE", "zVobFarClipZScale", nextVobDist(vobD));
+                        else if (which == 4) writeIniStr("INTERNAL", "texDetailIndex", nextTex(texQ));
+                        else if (which == 5) writeIniInt("MOBILE", "shadows", nextShadow(sh));
+                        else if (which == 6) writeIniInt("MOBILE", "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
+                        else if (which == 7) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);
+                        else if (which == 8) writeIniInt("MOBILE", "reflections", refl != 0 ? 0 : 1);
+                        else if (which == 9) writeIniInt("ENGINE", "zEnvMappingEnabled", envMap != 0 ? 0 : 1);
+                        else if (which == 10) writeIniInt("ENGINE", "zCloudShadowScale", cloudSh != 0 ? 0 : 1);
+                        else if (which == 11) writeIniInt("ENGINE", "zWindEnabled", wind != 0 ? 0 : 1);
+                        else if (which == 12) writeIniInt("RENDERER_D3D", "zFogRadial", sunRays != 0 ? 0 : 1);
+                        else if (which == 13) writeIniInt("MOBILE", "rain", (rain + 1) % 4);
+                        else if (which == 14) writeIniInt("MOBILE", "wetground", (wet + 1) % 3);
+                        else if (which == 15) writeIniStr("VIDEO", "zVidBrightness", nextTone(bright));
+                        else if (which == 16) writeIniStr("VIDEO", "zVidGamma", nextTone(gamma));
                     }
                     showGraphicsSettings();
                 })
@@ -1046,6 +1135,8 @@ public final class LauncherActivity extends Activity {
     }
 
     private void showControlsSettings() {
+        final int subNpc  = readIniInt("GAME", "subTitles", 1);
+        final int subHero = readIniInt("GAME", "subTitlesPlayer", 1);
         final int rawBtn  = readIniInt("MOBILE", "buttons", 120);
         final int btn     = (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120;
         final int rawOpa  = readIniInt("MOBILE", "opacity", 100);
@@ -1062,6 +1153,9 @@ public final class LauncherActivity extends Activity {
         final int rawCsz  = readIniInt("MOBILE", "chatsize", 100);
         final int csz     = (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100;
         final String[] items = {
+            "Субтитры диалогов NPC: " + (subNpc != 0 ? "Вкл" : "Выкл"),
+            "Субтитры реплик героя: " + (subHero != 0 ? "Вкл" : "Выкл"),
+            "Размер шрифта чата: " + csz + "%",
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
             "Чувствительность камеры: " + sens + "%",
@@ -1069,21 +1163,50 @@ public final class LauncherActivity extends Activity {
             "Масштаб интерфейса: " + gui + "%",
             "Размер диалогов: " + dlg + "%",
             "Кнопки стрейфа: " + (strf != 0 ? "Вкл" : "Выкл"),
-            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл"),
-            "Размер шрифта чата: " + csz + "%"
+            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл")
         };
-        themedDialog("Управление и интерфейс")
+        themedDialog("Игра, субтитры и управление")
                 .setItems(items, (d, which) -> {
-                    if (which == 0) writeIniInt("MOBILE", "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
-                    else if (which == 1) writeIniInt("MOBILE", "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
-                    else if (which == 2) writeIniInt("MOBILE", "sensitivity", sens >= 180 ? 60 : sens + 20);
-                    else if (which == 3) writeIniInt("MOBILE", "vibration", vib != 0 ? 0 : 1);
-                    else if (which == 4) writeIniInt("MOBILE", "gui", gui >= 160 ? 60 : gui + 20);
-                    else if (which == 5) writeIniInt("MOBILE", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : dlg < 130 ? 130 : 70);
-                    else if (which == 6) writeIniInt("MOBILE", "strafe", strf != 0 ? 0 : 1);
-                    else if (which == 7) writeIniInt("MOBILE", "autolock", lock != 0 ? 0 : 1);
-                    else if (which == 8) writeIniInt("MOBILE", "chatsize", csz >= 150 ? 70 : csz + 10);
+                    if (which == 0) writeIniInt("GAME", "subTitles", subNpc != 0 ? 0 : 1);
+                    else if (which == 1) writeIniInt("GAME", "subTitlesPlayer", subHero != 0 ? 0 : 1);
+                    else if (which == 2) writeIniInt("MOBILE", "chatsize", csz >= 150 ? 70 : csz + 10);
+                    else if (which == 3) writeIniInt("MOBILE", "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
+                    else if (which == 4) writeIniInt("MOBILE", "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
+                    else if (which == 5) writeIniInt("MOBILE", "sensitivity", sens >= 180 ? 60 : sens + 20);
+                    else if (which == 6) writeIniInt("MOBILE", "vibration", vib != 0 ? 0 : 1);
+                    else if (which == 7) writeIniInt("MOBILE", "gui", gui >= 160 ? 60 : gui + 20);
+                    else if (which == 8) writeIniInt("MOBILE", "dialogsize", dlg < 90 ? 90 : dlg < 110 ? 110 : dlg < 130 ? 130 : 70);
+                    else if (which == 9) writeIniInt("MOBILE", "strafe", strf != 0 ? 0 : 1);
+                    else if (which == 10) writeIniInt("MOBILE", "autolock", lock != 0 ? 0 : 1);
                     showControlsSettings();
+                })
+                .setNegativeButton("Назад", (d, w) -> showSettingsDialog())
+                .show();
+    }
+
+    private void showAudioSettings() {
+        final int sfxOn  = readIniInt("SOUND", "soundEnabled", 1);
+        final int musOn  = readIniInt("SOUND", "musicEnabled", 1);
+        final int sfxPct = Math.round(Math.max(0f, Math.min(1f, readIniFloat("SOUND", "soundVolume", 0.5f))) * 100f);
+        final int musPct = Math.round(Math.max(0f, Math.min(1f, readIniFloat("SOUND", "musicVolume", 0.5f))) * 100f);
+        final String[] items = {
+            "Звуки игры: " + (sfxOn != 0 ? "Вкл" : "Выкл"),
+            "Громкость звуков: " + sfxPct + "%",
+            "Музыка: " + (musOn != 0 ? "Вкл" : "Выкл"),
+            "Громкость музыки: " + musPct + "%"
+        };
+        themedDialog("Звук и музыка")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) writeIniInt("SOUND", "soundEnabled", sfxOn != 0 ? 0 : 1);
+                    else if (which == 1) {
+                        int next = sfxPct >= 100 ? 0 : Math.min(100, ((sfxPct / 10) + 1) * 10);
+                        writeIniStr("SOUND", "soundVolume", String.format(java.util.Locale.US, "%.2f", next / 100f));
+                    } else if (which == 2) writeIniInt("SOUND", "musicEnabled", musOn != 0 ? 0 : 1);
+                    else if (which == 3) {
+                        int next = musPct >= 100 ? 0 : Math.min(100, ((musPct / 10) + 1) * 10);
+                        writeIniStr("SOUND", "musicVolume", String.format(java.util.Locale.US, "%.2f", next / 100f));
+                    }
+                    showAudioSettings();
                 })
                 .setNegativeButton("Назад", (d, w) -> showSettingsDialog())
                 .show();

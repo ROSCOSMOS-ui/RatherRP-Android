@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "modmenu.h"
 
 #include <algorithm>
@@ -252,15 +253,24 @@ static bool parseHexTag(const std::string& s, size_t pos, ImVec4& outCol) {
   }
 
 static void drawColoredChatLine(const std::string& line, float alpha, float maxWidth) {
-  ImVec4 curCol(0.92f, 0.89f, 0.84f, alpha);
-  if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0)
-    curCol = ImVec4(0.78f, 0.71f, 0.55f, alpha);
-  else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0)
-    curCol = ImVec4(0.76f, 0.47f, 0.43f, alpha);
+  ImVec4 curCol(0.95f, 0.93f, 0.89f, alpha);
+  ImVec4 accentCol(0.76f, 0.74f, 0.69f, 0.78f * alpha);
+
+  if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0 || line.rfind("[Квест",0)==0) {
+    curCol    = ImVec4(0.86f, 0.77f, 0.57f, alpha);
+    accentCol = ImVec4(0.78f, 0.71f, 0.55f, 0.92f * alpha);
+    } else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0) {
+    curCol    = ImVec4(0.86f, 0.49f, 0.45f, alpha);
+    accentCol = ImVec4(0.84f, 0.44f, 0.40f, 0.92f * alpha);
+    } else if(line.rfind("* ",0)==0 || line.find("{#c780e8}")!=std::string::npos || line.find("{#d08ce8}")!=std::string::npos) {
+    curCol    = ImVec4(0.84f, 0.62f, 0.92f, alpha);
+    accentCol = ImVec4(0.78f, 0.48f, 0.90f, 0.95f * alpha);
+    }
 
   struct Span { std::string text; ImVec4 col; };
   std::vector<Span> spans;
   std::string buf;
+  bool firstParsedAccent = false;
   for(size_t i=0; i<line.size(); ) {
     ImVec4 parsed;
     if(parseHexTag(line, i, parsed)) {
@@ -270,6 +280,10 @@ static void drawColoredChatLine(const std::string& line, float alpha, float maxW
         }
       parsed.w = alpha;
       curCol = parsed;
+      if(!firstParsedAccent) {
+        accentCol = ImVec4(parsed.x, parsed.y, parsed.z, 0.92f * alpha);
+        firstParsedAccent = true;
+        }
       i += 9;
       continue;
       }
@@ -278,49 +292,95 @@ static void drawColoredChatLine(const std::string& line, float alpha, float maxW
   if(!buf.empty())
     spans.push_back({buf, curCol});
 
-  // Render spans with word-aware wrapping so multi-color lines stay clean
-  float lineX = 0.f;
-  bool firstOnRow = true;
+  // Pre-wrap words into visual rows so we can render a crisp translucent strip + left bar + text shadow
+  struct WordItem { std::string text; ImVec4 col; float width; };
+  struct VisualRow { std::vector<WordItem> words; float totalW = 0.f; };
+  std::vector<VisualRow> rows;
+  rows.emplace_back();
+
+  const float padLeft = 8.f;
+  const float padRight = 6.f;
+  const float wrapW = std::max(60.f, maxWidth - padLeft - padRight);
+
   for(const auto& sp : spans) {
     size_t pos = 0;
     while(pos < sp.text.size()) {
       size_t next = sp.text.find(' ', pos);
       std::string word = (next==std::string::npos) ? sp.text.substr(pos) : sp.text.substr(pos, next - pos + 1);
       pos = (next==std::string::npos) ? sp.text.size() : (next + 1);
-      const float w = ImGui::CalcTextSize(word.c_str()).x;
-      if(!firstOnRow && lineX + w > maxWidth) {
-        lineX = 0.f;
-        firstOnRow = true;
-        }
-      if(!firstOnRow)
-        ImGui::SameLine(0.f, 0.f);
-      ImGui::PushStyleColor(ImGuiCol_Text, sp.col);
-      ImGui::TextUnformatted(word.c_str());
-      ImGui::PopStyleColor();
-      lineX += w;
-      firstOnRow = false;
+      const float ww = ImGui::CalcTextSize(word.c_str()).x;
+      if(!rows.back().words.empty() && rows.back().totalW + ww > wrapW)
+        rows.emplace_back();
+      rows.back().words.push_back({word, sp.col, ww});
+      rows.back().totalW += ww;
       }
     }
+
+  const float lineH = ImGui::GetTextLineHeight();
+  const float rowGap = 2.f;
+  const float padY = 2.f;
+  const float blockH = float(rows.size()) * lineH + float(rows.size() > 1 ? rows.size() - 1 : 0) * rowGap + padY * 2.f;
+
+  float widest = 0.f;
+  for(const auto& r : rows)
+    widest = std::max(widest, r.totalW);
+  const float stripW = std::min(maxWidth, std::max(widest + padLeft + padRight, 64.f));
+
+  const ImVec2 p0 = ImGui::GetCursorScreenPos();
+  ImDrawList* dl = ImGui::GetWindowDrawList();
+
+  // Subtle dark translucent per-line strip (Black Russia style, transparent over world)
+  dl->AddRectFilled(
+      p0,
+      ImVec2(p0.x + stripW, p0.y + blockH),
+      ImGui::ColorConvertFloat4ToU32(ImVec4(0.03f, 0.04f, 0.05f, 0.36f * alpha)),
+      2.5f);
+
+  // Crisp vertical 2.5px accent stripe on the left edge
+  dl->AddRectFilled(
+      p0,
+      ImVec2(p0.x + 2.5f, p0.y + blockH),
+      ImGui::ColorConvertFloat4ToU32(accentCol),
+      1.5f);
+
+  // Draw text with 1px dark drop-shadow for crystal readability on any sky/ground
+  const ImU32 shadowCol = ImGui::ColorConvertFloat4ToU32(ImVec4(0.f, 0.f, 0.f, 0.88f * alpha));
+  ImFont* font = ImGui::GetFont();
+  const float fontSize = ImGui::GetFontSize();
+
+  float curY = p0.y + padY;
+  for(const auto& r : rows) {
+    float curX = p0.x + padLeft;
+    for(const auto& w : r.words) {
+      const char* s = w.text.c_str();
+      dl->AddText(font, fontSize, ImVec2(curX + 1.15f, curY + 1.15f), shadowCol, s);
+      dl->AddText(font, fontSize, ImVec2(curX, curY), ImGui::ColorConvertFloat4ToU32(w.col), s);
+      curX += w.width;
+      }
+    curY += lineH + rowGap;
+    }
+
+  ImGui::Dummy(ImVec2(stripW, blockH));
   }
 
 void ModMenu::drawChatHud() {
   const float W  = float(w());
   const float H  = float(h());
-  const float x  = W*0.12f;
-  const float y  = H*0.014f;
-  const float bw = W*0.58f;
-  const float bh = chatOpen ? H*0.38f : H*0.28f;
+  const float x  = W*0.11f;
+  const float y  = H*0.015f;
+  const float bw = W*0.44f;
+  const float bh = chatOpen ? H*0.34f : H*0.25f;
 
-  // Smooth inactivity fade: bright for 10s, fades over 12s down to 0.28 alpha
+  // Smooth gentle inactivity fade: full brightness 14s, gently dims to 0.62 alpha so chat stays clean and readable
   const uint64_t nowMs = steadyNowMs();
   if(chatLastActivityMs==0)
     chatLastActivityMs = nowMs;
   float alpha = 1.f;
   if(!chatOpen && chatScrollOffset==0) {
     const float idleSec = float(nowMs > chatLastActivityMs ? (nowMs - chatLastActivityMs) : 0) * 0.001f;
-    if(idleSec > 10.f) {
-      const float t = std::clamp((idleSec - 10.f) / 12.f, 0.f, 1.f);
-      alpha = 1.f - t * 0.72f;
+    if(idleSec > 14.f) {
+      const float t = std::clamp((idleSec - 14.f) / 10.f, 0.f, 1.f);
+      alpha = 1.f - t * 0.38f;
       }
     }
 
@@ -329,38 +389,37 @@ void ModMenu::drawChatHud() {
     chatSizePct = Gothic::settingsGetI("MOBILE", "chatsize");
   if(chatSizePct < 70 || chatSizePct > 150)
     chatSizePct = 100;
-  const float fontScale = 0.84f * (float(chatSizePct) / 100.f);
+  const float fontScale = 0.72f * (float(chatSizePct) / 100.f);
 
   ImGui::SetNextWindowPos(ImVec2(x,y), ImGuiCond_Always);
   ImGui::SetNextWindowSize(ImVec2(bw,bh), ImGuiCond_Always);
 
   ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                            ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
-                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar;
+                           ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollbar |
+                           ImGuiWindowFlags_NoBackground;
   if(!chatOpen)
     flags |= ImGuiWindowFlags_NoInputs;
 
-  const float bgAlpha     = chatOpen ? 0.88f : (0.52f * alpha);
-  const float borderAlpha = chatOpen ? 0.85f : (0.34f * alpha);
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.035f, 0.043f, 0.047f, bgAlpha));
-  ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.78f, 0.71f, 0.55f, borderAlpha));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.85f);
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2.f, 2.f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.f, 2.5f));
 
   if(ImGui::Begin("##rather_samp_chat", nullptr, flags)) {
     ImGui::SetWindowFontScale(fontScale);
     const float inputH = chatOpen ? (ImGui::GetFrameHeightWithSpacing() + 8.f) : 0.f;
-    if(ImGui::BeginChild("##chat_scroll", ImVec2(0, -inputH), false, ImGuiWindowFlags_NoBackground)) {
-      const float availW = std::max(80.f, ImGui::GetContentRegionAvail().x - 6.f);
+    if(ImGui::BeginChild("##chat_scroll", ImVec2(0, -inputH), false, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar)) {
+      const float availW = std::max(80.f, ImGui::GetContentRegionAvail().x - 2.f);
       if(chatLines.empty()) {
-        ImGui::TextColored(ImVec4(0.62f, 0.60f, 0.57f, 0.90f * alpha), "Подключено — нажмите на чат, чтобы написать");
+        drawColoredChatLine("[Rather] Подключено — нажмите на чат, чтобы написать", alpha * 0.85f, availW);
         } else {
         const int total = int(chatLines.size());
         const int endIdx = std::max(0, total - chatScrollOffset);
-        const int startIdx = std::max(0, endIdx - 24);
+        const int startIdx = std::max(0, endIdx - 18);
         if(chatScrollOffset > 0) {
-          ImGui::TextColored(ImVec4(0.78f, 0.71f, 0.55f, 0.95f), "▲ История чата (+%d ниже)", chatScrollOffset);
+          char hdr[64];
+          std::snprintf(hdr, sizeof(hdr), "[Система] История чата (+%d ниже)", chatScrollOffset);
+          drawColoredChatLine(hdr, 0.95f, availW);
           }
         for(int i = startIdx; i < endIdx; ++i) {
           drawColoredChatLine(chatLines[size_t(i)], alpha, availW);
@@ -374,7 +433,7 @@ void ModMenu::drawChatHud() {
     ImGui::EndChild();
 
     if(chatOpen) {
-      const float btnW = std::max(120.f, bw*0.26f);
+      const float btnW = std::max(110.f, bw*0.28f);
       ImGui::SetNextItemWidth(std::max(60.f, ImGui::GetContentRegionAvail().x - btnW));
       if(focusChatInput) {
         ImGui::SetKeyboardFocusHere();
@@ -382,8 +441,8 @@ void ModMenu::drawChatHud() {
         }
       bool submit = ImGui::InputText("##chat_in", chatBuf, sizeof(chatBuf), ImGuiInputTextFlags_EnterReturnsTrue);
       ImGui::SameLine();
-      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.27f, 0.42f, 0.39f, 0.95f));
-      ImGui::PushStyleColor(ImGuiCol_Text,   ImVec4(0.94f, 0.96f, 0.95f, 1.f));
+      ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.78f, 0.71f, 0.55f, 0.92f));
+      ImGui::PushStyleColor(ImGuiCol_Text,   ImVec4(0.04f, 0.05f, 0.05f, 1.f));
       if(ImGui::Button("Отпр.", ImVec2(btnW*0.60f, 0.f)))
         submit = true;
       ImGui::PopStyleColor(2);
@@ -410,7 +469,6 @@ void ModMenu::drawChatHud() {
   ImGui::End();
 
   ImGui::PopStyleVar(3);
-  ImGui::PopStyleColor(2);
   }
 
 void ModMenu::paintEvent(PaintEvent& e) {

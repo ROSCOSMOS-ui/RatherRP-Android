@@ -47,6 +47,21 @@ void QuestLog::moveToTop(std::string_view name) {
       }
   }
 
+void QuestLog::upsert(std::string_view name, Section s, Status st, const std::vector<std::string>& entries) {
+  if(name.empty())
+    return;
+  auto& q = add(name, s);
+  q.section = s;
+  q.status  = st;
+  for(const auto& e : entries) {
+    if(e.empty())
+      continue;
+    if(std::find(q.entry.begin(), q.entry.end(), e) == q.entry.end())
+      q.entry.emplace_back(e);
+    }
+  touched(q);
+  }
+
 QuestLog::Quest *QuestLog::find(std::string_view name) {
   for(auto& i:quests)
     if(i.name==name)
