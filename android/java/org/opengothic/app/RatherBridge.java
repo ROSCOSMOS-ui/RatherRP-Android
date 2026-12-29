@@ -24,6 +24,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.text.InputType;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.graphics.Rect;
@@ -976,7 +977,7 @@ public final class RatherBridge {
         final LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(act, 16), dp(act, 14), dp(act, 16), dp(act, 14));
-        root.setBackground(box(act, COL_BG_CARD, COL_BORDER_BRIGHT, 1.0f, 4));
+        root.setBackground(box(COL_CARD, COL_GOLD, dp(act, 4), Math.max(1, dp(act, 1))));
 
         final TextView title = new TextView(act);
         title.setText("НАСТРОЙКИ RATHER");
@@ -989,7 +990,7 @@ public final class RatherBridge {
 
         final TextView sub = new TextView(act);
         sub.setText("Все настройки применяются сразу и сохраняются в Gothic.ini");
-        sub.setTextColor(COL_SILVER);
+        sub.setTextColor(COL_MUTED);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         sub.setTypeface(font(act, false));
         sub.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1013,8 +1014,8 @@ public final class RatherBridge {
             tb.setAllCaps(false);
             tb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             tb.setTypeface(font(act, sel));
-            tb.setTextColor(sel ? COL_BG_OBSIDIAN : COL_IVORY);
-            tb.setBackground(rippleBox(act, sel ? COL_GOLD : COL_BG_ELEV, sel ? COL_GOLD : COL_BORDER, 0.8f, 3));
+            tb.setTextColor(sel ? COL_BG : COL_TEXT);
+            tb.setBackground(rippleBox(sel ? COL_GOLD : COL_ACCENT, sel ? COL_GOLD : COL_STROKE, dp(act, 3), Math.max(1, dp(act, 1))));
             tb.setPadding(dp(act, 6), dp(act, 6), dp(act, 6), dp(act, 6));
             tb.setMinHeight(0); tb.setMinimumHeight(0);
             pressAnim(tb);
@@ -1045,10 +1046,10 @@ public final class RatherBridge {
             b.setText(label);
             b.setAllCaps(false);
             b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            b.setTextColor(COL_IVORY);
+            b.setTextColor(COL_TEXT);
             b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             b.setTypeface(font(act, false));
-            b.setBackground(rippleBox(act, COL_BG_ELEV, COL_BORDER, 0.8f, 3));
+            b.setBackground(rippleBox(0xFF171A1C, COL_STROKE, dp(act, 3), Math.max(1, dp(act, 1))));
             b.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
             b.setMinHeight(0); b.setMinimumHeight(0);
             pressAnim(b);
@@ -1077,10 +1078,10 @@ public final class RatherBridge {
             safeBtn.setText("Безопасный режим: " + (safe ? "ВКЛ (мин. графика)" : "Выкл"));
             safeBtn.setAllCaps(false);
             safeBtn.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            safeBtn.setTextColor(safe ? COL_IVORY_BRIGHT : COL_GOLD);
+            safeBtn.setTextColor(safe ? COL_TEXT : COL_GOLD);
             safeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             safeBtn.setTypeface(font(act, true));
-            safeBtn.setBackground(rippleBox(act, safe ? 0xFF281917 : COL_BG_ELEV, safe ? COL_CRIMSON : COL_BORDER_BRIGHT, 1.0f, 3));
+            safeBtn.setBackground(rippleBox(safe ? COL_DANGER : COL_ACCENT, safe ? COL_DANGER_S : COL_GOLD, dp(act, 3), Math.max(1, dp(act, 1))));
             safeBtn.setPadding(dp(act, 14), dp(act, 10), dp(act, 14), dp(act, 10));
             safeBtn.setMinHeight(0); safeBtn.setMinimumHeight(0);
             pressAnim(safeBtn);
@@ -1150,10 +1151,10 @@ public final class RatherBridge {
         final Button backBtn = new Button(act);
         backBtn.setText("Назад в меню");
         backBtn.setAllCaps(false);
-        backBtn.setTextColor(COL_SILVER);
+        backBtn.setTextColor(COL_MUTED);
         backBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         backBtn.setTypeface(font(act, true));
-        backBtn.setBackground(rippleBox(act, COL_BG_OBSIDIAN, COL_BORDER, 0.8f, 3));
+        backBtn.setBackground(rippleBox(COL_BG, COL_STROKE, dp(act, 3), Math.max(1, dp(act, 1))));
         backBtn.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
         backBtn.setMinHeight(0); backBtn.setMinimumHeight(0);
         pressAnim(backBtn);
