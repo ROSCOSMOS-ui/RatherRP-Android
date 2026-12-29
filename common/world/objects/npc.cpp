@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "npc.h"
 
 #include "game/combatfx.h"
@@ -1812,6 +1813,27 @@ int32_t Npc::experienceNext() const {
 
 int32_t Npc::learningPoints() const {
   return hnpc->lp;
+  }
+
+void Npc::setLevel(int32_t v) {
+  hnpc->level = std::max<int32_t>(0, v);
+  }
+
+void Npc::setExperience(int32_t v) {
+  hnpc->exp = std::max<int32_t>(0, v);
+  }
+
+void Npc::setExperienceNext(int32_t v) {
+  hnpc->exp_next = std::max<int32_t>(0, v);
+  }
+
+void Npc::setLearningPoints(int32_t v) {
+  hnpc->lp = std::max<int32_t>(0, v);
+  }
+
+void Npc::setHitChance(Talent t, int32_t val) {
+  if(t<zenkit::INpc::hitchance_count)
+    hnpc->hitchance[t] = std::clamp<int32_t>(val, 0, 100);
   }
 
 int32_t Npc::diveTime() const {

@@ -68,13 +68,13 @@ void theme(float scale) {
   st = ImGuiStyle();
   ImGui::StyleColorsDark(&st);
 
-  st.WindowRounding    = 0;
+  st.WindowRounding    = 4;
   st.ChildRounding     = 0;
-  st.FrameRounding     = 2;
+  st.FrameRounding     = 4;
   st.PopupRounding     = 0;
   st.ScrollbarRounding = 2;
   st.TabRounding       = 0;
-  st.WindowBorderSize  = 2;
+  st.WindowBorderSize  = 1;
   st.FrameBorderSize   = 1;
   st.AntiAliasedLines  = false;
   st.AntiAliasedFill   = false;
@@ -85,20 +85,20 @@ void theme(float scale) {
   st.ScrollbarSize     = 16;
   st.GrabMinSize       = 18;
 
-  const ImVec4 gold     (0.82f,0.66f,0.34f,1.00f);
-  const ImVec4 goldSoft (0.82f,0.66f,0.34f,0.55f);
-  const ImVec4 dark     (0.02f,0.025f,0.035f,0.97f);
-  const ImVec4 panel    (0.05f,0.055f,0.07f,1.00f);
-  const ImVec4 hover    (0.14f,0.11f,0.06f,1.00f);
-  const ImVec4 active   (0.24f,0.18f,0.08f,1.00f);
+  const ImVec4 gold     (0.776f,0.706f,0.549f,1.00f); // #c6b48c
+  const ImVec4 goldSoft (0.776f,0.706f,0.549f,0.42f);
+  const ImVec4 dark     (0.035f,0.043f,0.047f,0.96f); // #090b0c
+  const ImVec4 panel    (0.065f,0.075f,0.082f,1.00f); // #101315
+  const ImVec4 hover    (0.145f,0.130f,0.100f,1.00f);
+  const ImVec4 active   (0.220f,0.195f,0.145f,1.00f);
 
   auto* c = st.Colors;
   c[ImGuiCol_WindowBg]          = dark;
-  c[ImGuiCol_ChildBg]           = ImVec4(0,0,0,0.30f);
+  c[ImGuiCol_ChildBg]           = ImVec4(0.02f,0.025f,0.028f,0.45f);
   c[ImGuiCol_PopupBg]           = dark;
-  c[ImGuiCol_Border]            = ImVec4(0.62f,0.50f,0.28f,0.95f);
-  c[ImGuiCol_Text]              = ImVec4(0.90f,0.88f,0.82f,1.00f);
-  c[ImGuiCol_TextDisabled]      = ImVec4(0.52f,0.52f,0.52f,1.00f);
+  c[ImGuiCol_Border]            = ImVec4(0.886f,0.839f,0.745f,0.32f); // --rule
+  c[ImGuiCol_Text]              = ImVec4(0.922f,0.894f,0.839f,1.00f); // #ebe4d6
+  c[ImGuiCol_TextDisabled]      = ImVec4(0.616f,0.604f,0.573f,1.00f); // #9d9a92
   c[ImGuiCol_FrameBg]           = panel;
   c[ImGuiCol_FrameBgHovered]    = hover;
   c[ImGuiCol_FrameBgActive]     = active;

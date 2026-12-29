@@ -416,8 +416,50 @@ const TALENT_IDS = {
   "runes": 14, "alchemy": 15, "trophies": 16,
 };
 
+let lastProgHash = "";
+let lastProgPoll = 0;
+const PROG_POLL_MS = 1500;
+
+function readProgressSnapshot() {
+  if (!player || !player.valid) return null;
+  let skills = {};
+  try {
+    if (typeof player.getSkills === "function") {
+      skills = player.getSkills() || {};
+    }
+  } catch (_) {}
+  return {
+    level: Number.isFinite(player.level) ? Math.trunc(player.level) : 1,
+    exp: Number.isFinite(player.experience) ? Math.trunc(player.experience) : 0,
+    exp_next: Number.isFinite(player.experienceNext) ? Math.trunc(player.experienceNext) : 500,
+    lp: Number.isFinite(player.learningPoints) ? Math.trunc(player.learningPoints) : 0,
+    max_hp: Number.isFinite(player.maxHealth) ? Math.trunc(player.maxHealth) : 40,
+    max_mana: Number.isFinite(player.maxMana) ? Math.trunc(player.maxMana) : 10,
+    strength: Number.isFinite(player.strength) ? Math.trunc(player.strength) : 10,
+    dexterity: Number.isFinite(player.dexterity) ? Math.trunc(player.dexterity) : 10,
+    skills,
+  };
+}
+
+function pollProgress(force = false) {
+  if (!connected || !invSyncedOnce || !player || !player.valid) return;
+  const snap = readProgressSnapshot();
+  if (!snap) return;
+  const hash = JSON.stringify(snap);
+  if (!force && hash === lastProgHash) return;
+  lastProgHash = hash;
+  sendMsg({ t: "prog_sync", ...snap });
+}
+
 function applySkills(skills) {
-  if (!skills || typeof debug === "undefined" || typeof debug.call !== "function") return;
+  if (!skills || !player || !player.valid) return;
+  try {
+    if (typeof player.setSkills === "function") {
+      player.setSkills(skills);
+      return;
+    }
+  } catch (_) {}
+  if (typeof debug === "undefined" || typeof debug.call !== "function") return;
   for (const [key, sk] of Object.entries(skills)) {
     const tid = TALENT_IDS[key];
     if (!tid || !sk) continue;
@@ -431,7 +473,20 @@ function applySkills(skills) {
 function applyProfileStats(profile) {
   if (!player || !player.valid || !profile) return;
   try {
-    if (typeof debug !== "undefined" && typeof debug.call === "function") {
+    if (typeof player.setProgress === "function") {
+      player.setProgress(
+        Number.isFinite(profile.level) ? profile.level : player.level,
+        Number.isFinite(profile.exp) ? profile.exp : player.experience,
+        Number.isFinite(profile.exp_next) ? profile.exp_next : (player.experienceNext || 500),
+        Number.isFinite(profile.lp) ? profile.lp : (player.learningPoints || 0)
+      );
+    }
+  } catch (_) {}
+
+  try {
+    if (typeof player.setStats === "function") {
+      player.setStats(profile.max_hp, profile.max_mana, profile.strength, profile.dexterity);
+    } else if (typeof debug !== "undefined" && typeof debug.call === "function") {
       const setAttr = (attrId, target, current) => {
         if (Number.isFinite(target) && Number.isFinite(current) && target !== current) {
           debug.call("Npc_ChangeAttribute", [player, attrId, target - current]);
@@ -450,6 +505,8 @@ function applyProfileStats(profile) {
   } catch (_) {}
 
   applySkills(profile.skills);
+  const snap = readProgressSnapshot();
+  if (snap) lastProgHash = JSON.stringify(snap);
 }
 
 function playAniSafe(aniName) {
@@ -732,6 +789,10 @@ events.on("net:message", (e) => {
 
     case "skills_sync":
       applySkills(msg.skills);
+      break;
+
+    case "prog_restore":
+      applyProfileStats(msg);
       break;
 
     case "tp":
@@ -1233,6 +1294,12 @@ events.on("tick", ({ dt, time }) => {
     }
   }
 
+  // Синхронизация опыта, уровня, LP, атрибутов и всех 13 навыков
+  if (invSyncedOnce && time - lastProgPoll >= PROG_POLL_MS) {
+    lastProgPoll = time;
+    pollProgress(false);
+  }
+
   // Синхронизация сюжетного прогресса (KAPITEL / MIS_*)
   if (invSyncedOnce && time - lastStoryPoll >= STORY_POLL_MS) {
     lastStoryPoll = time;
@@ -1394,6 +1461,7 @@ setInterval(() => {
             reportedDeadUids.add(uid);
             const inst = String(n.instance || "").toUpperCase();
             if (inst) {
+              setTimeout(() => pollProgress(false), 300);
               sendMsg({
                 t: "npc_death",
                 uid,

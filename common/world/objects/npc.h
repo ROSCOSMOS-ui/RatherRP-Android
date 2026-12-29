@@ -317,6 +317,11 @@ class Npc final {
     int32_t    experience() const;
     int32_t    experienceNext() const;
     int32_t    learningPoints() const;
+    void       setLevel(int32_t v);
+    void       setExperience(int32_t v);
+    void       setExperienceNext(int32_t v);
+    void       setLearningPoints(int32_t v);
+    void       setHitChance(Talent t, int32_t val);
     int32_t    diveTime() const;
     int32_t    diveTimeLimit() const;
     int32_t    diveBreathLeft() const;

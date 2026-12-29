@@ -785,11 +785,17 @@ public final class LauncherActivity extends Activity {
     private void writeIniStr(String section, String key, String val) {
         File primaryIni = iniFile();
         writeIniStrToFile(primaryIni, section, key, val);
+        if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
+            writeIniStrToFile(primaryIni, "MOBILE", "version", "12");
+        }
         File cur = WorkDir.current(this);
         File primary = primaryIni.getParentFile();
         if (cur != null && primary != null && !cur.equals(primary)) {
             File altIni = new File(cur, "Gothic.ini");
             writeIniStrToFile(altIni, section, key, val);
+            if ("MOBILE".equalsIgnoreCase(section) && !"version".equalsIgnoreCase(key)) {
+                writeIniStrToFile(altIni, "MOBILE", "version", "12");
+            }
         }
     }
 
@@ -871,6 +877,7 @@ public final class LauncherActivity extends Activity {
 
     private void applySafeMode(boolean enable) {
         if (enable) {
+            writeIniInt("MOBILE", "version", 12);
             writeIniInt("MOBILE", "safemode", 1);
             writeIniInt("MOBILE", "resolution", 25);
             writeIniInt("MOBILE", "shadows", 0);
@@ -887,6 +894,7 @@ public final class LauncherActivity extends Activity {
             writeIniStr("INTERNAL", "texDetailIndex", "0.25");
             writeIniInt("GAME", "playLogoVideos", 0);
         } else {
+            writeIniInt("MOBILE", "version", 12);
             writeIniInt("MOBILE", "safemode", 0);
             writeIniInt("MOBILE", "resolution", 50);
             writeIniInt("MOBILE", "shadows", 256);
@@ -914,7 +922,8 @@ public final class LauncherActivity extends Activity {
             if (isLowRamDevice()) {
                 applySafeMode(true);
             } else {
-                writeIniInt("MOBILE", "safemode", 0);
+                writeIniInt("MOBILE", "version", 12);
+            writeIniInt("MOBILE", "safemode", 0);
                 writeIniInt("MOBILE", "resolution", 50);
                 writeIniInt("MOBILE", "shadows", 256);
                 writeIniInt("MOBILE", "effects", 0);
@@ -1020,7 +1029,8 @@ public final class LauncherActivity extends Activity {
                     if (which == 0) {
                         applySafeMode(!safe);
                     } else {
-                        if (safe) writeIniInt("MOBILE", "safemode", 0);
+                        if (safe) writeIniInt("MOBILE", "version", 12);
+            writeIniInt("MOBILE", "safemode", 0);
                         if (which == 1) writeIniInt("MOBILE", "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
                         else if (which == 2) writeIniInt("MOBILE", "shadows", nextShadow(sh));
                         else if (which == 3) writeIniInt("MOBILE", "effects", ssao != 0 ? 0 : 1);

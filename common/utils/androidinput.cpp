@@ -477,65 +477,32 @@ AndroidInput::Preferences AndroidInput::readPreferences() {
   }
 
 void AndroidInput::Controller::bind() {
-  if(Gothic::settingsGetI(Section,"version")==0) {
-    const Preferences def;
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingButtons],    def.buttons);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingResolution], def.resolution);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingShadows],    def.shadows);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingEffects],    def.effects);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingFps],        def.fps);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingDeadzone],   def.deadzone);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingSensitivity],def.sensitivity);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingVibration],  def.vibration);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingGui],        def.gui);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingSpeed],      def.speed);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingHudNumbers], def.hudNumbers);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingHudXp],      def.hudXp);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingStrafe],     def.strafe);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingAutoLock],   def.autoLock);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingReflections],def.reflections);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingPadStyle],   def.padStyle);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingRain],       def.rain);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingWetGround],  def.wetGround);
-    Gothic::settingsSetI(Section,SettingNames[Mobile::SettingBackground], def.background);
-    Gothic::settingsSetI(Section,"version",12);
-    Gothic::flushSettings();
-    } else
+  auto setIfMissing = [](const char* k, int val) {
+    if(Gothic::settingsGetS(Section,k).empty())
+      Gothic::settingsSetI(Section,k,val);
+    };
   if(Gothic::settingsGetI(Section,"version")<12) {
-    // settings saved before the vibration, the scale of the interface, the fast forward, the side steps and the auto lock were added
+    // Preserve any settings already written by Rather Launcher / Safe Mode; only fill missing keys.
     const Preferences def;
-    const int version = Gothic::settingsGetI(Section,"version");
-    if(version<2)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingVibration],def.vibration);
-    if(version<3)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingGui],def.gui);
-    if(version<4)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingSpeed],def.speed);
-    if(version<5) {
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingHudNumbers],def.hudNumbers);
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingHudXp],def.hudXp);
-      }
-    // the side step buttons were always there: they stay until the player switches them off
-    if(version<6)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingStrafe],def.strafe);
-    // the lock of the target by itself is off until the player switches it on
-    if(version<7)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingAutoLock],def.autoLock);
-    // the reflections of the water were always on (the screen space): they stay until the player switches them off
-    if(version<8)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingReflections],def.reflections);
-    // the left stick keeps walking where it points
-    if(version<9)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingPadStyle],def.padStyle);
-    // the rain of the original game is on (the normal one)
-    if(version<10)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingRain],def.rain);
-    // the wet ground after the rain: the reflections are on
-    if(version<11)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingWetGround],def.wetGround);
-    // the game ends when the player leaves it, as before, until he switches the background on
-    if(version<12)
-      Gothic::settingsSetI(Section,SettingNames[Mobile::SettingBackground],def.background);
+    setIfMissing(SettingNames[Mobile::SettingButtons],    def.buttons);
+    setIfMissing(SettingNames[Mobile::SettingResolution], def.resolution);
+    setIfMissing(SettingNames[Mobile::SettingShadows],    def.shadows);
+    setIfMissing(SettingNames[Mobile::SettingEffects],    def.effects);
+    setIfMissing(SettingNames[Mobile::SettingFps],        def.fps);
+    setIfMissing(SettingNames[Mobile::SettingDeadzone],   def.deadzone);
+    setIfMissing(SettingNames[Mobile::SettingSensitivity],def.sensitivity);
+    setIfMissing(SettingNames[Mobile::SettingVibration],  def.vibration);
+    setIfMissing(SettingNames[Mobile::SettingGui],        def.gui);
+    setIfMissing(SettingNames[Mobile::SettingSpeed],      def.speed);
+    setIfMissing(SettingNames[Mobile::SettingHudNumbers], def.hudNumbers);
+    setIfMissing(SettingNames[Mobile::SettingHudXp],      def.hudXp);
+    setIfMissing(SettingNames[Mobile::SettingStrafe],     def.strafe);
+    setIfMissing(SettingNames[Mobile::SettingAutoLock],   def.autoLock);
+    setIfMissing(SettingNames[Mobile::SettingReflections],def.reflections);
+    setIfMissing(SettingNames[Mobile::SettingPadStyle],   def.padStyle);
+    setIfMissing(SettingNames[Mobile::SettingRain],       def.rain);
+    setIfMissing(SettingNames[Mobile::SettingWetGround],  def.wetGround);
+    setIfMissing(SettingNames[Mobile::SettingBackground], def.background);
     Gothic::settingsSetI(Section,"version",12);
     Gothic::flushSettings();
     }

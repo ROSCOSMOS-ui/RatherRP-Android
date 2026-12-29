@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "scripting/gameapi.h"
 #include "scripting/modutil.h"
 
@@ -18,7 +19,7 @@ using namespace Scripting;
 namespace {
 
 enum Prop : int {
-  Valid, Id, Name, Instance, Level, Health, MaxHealth, Mana, MaxMana, Strength, Dexterity, Experience, Dead, GuildOf,
+  Valid, Id, Name, Instance, Level, Health, MaxHealth, Mana, MaxMana, Strength, Dexterity, Experience, ExperienceNext, LearningPoints, Dead, GuildOf,
   IsPlayer, X, Y, Z, Position, Rotation, Puppet, InstanceId, WeaponState_, WeaponItem, Overlays, Armor, RangedItem, Unconscious, Talking, RangedShots, CompatibilityState
   };
 
@@ -50,7 +51,9 @@ JSValue get(JSContext* ctx, JSValueConst obj, int prop) {
     case MaxMana:    return JS_NewInt32(ctx,npc->attribute(ATR_MANAMAX));
     case Strength:   return JS_NewInt32(ctx,npc->attribute(ATR_STRENGTH));
     case Dexterity:  return JS_NewInt32(ctx,npc->attribute(ATR_DEXTERITY));
-    case Experience: return JS_NewInt32(ctx,npc->experience());
+    case Experience:     return JS_NewInt32(ctx,npc->experience());
+    case ExperienceNext: return JS_NewInt32(ctx,npc->experienceNext());
+    case LearningPoints: return JS_NewInt32(ctx,npc->learningPoints());
     case Dead:       return JS_NewBool(ctx,npc->isDead());
     case GuildOf:      return JS_NewUint32(ctx,npc->guild());
     case IsPlayer:   return JS_NewBool(ctx,npc->isPlayer());
@@ -146,6 +149,106 @@ JSValue revive(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
     return JS_UNDEFINED;
     }
   npc->revive(target);
+  return JS_UNDEFINED;
+  }
+
+
+JSValue setProgress(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr)
+    return JS_UNDEFINED;
+  double v = 0;
+  if(argc>=1 && !JS_IsUndefined(argv[0]) && !JS_IsNull(argv[0]) && !JS_IsException(number(ctx,argv[0],v)))
+    npc->setLevel(int32_t(v));
+  if(argc>=2 && !JS_IsUndefined(argv[1]) && !JS_IsNull(argv[1]) && !JS_IsException(number(ctx,argv[1],v)))
+    npc->setExperience(int32_t(v));
+  if(argc>=3 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2]) && !JS_IsException(number(ctx,argv[2],v)))
+    npc->setExperienceNext(int32_t(v));
+  if(argc>=4 && !JS_IsUndefined(argv[3]) && !JS_IsNull(argv[3]) && !JS_IsException(number(ctx,argv[3],v)))
+    npc->setLearningPoints(int32_t(v));
+  return JS_UNDEFINED;
+  }
+
+JSValue setStats(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr)
+    return JS_UNDEFINED;
+  auto applyAttr = [&](int idx, Attribute a, int32_t minV) {
+    if(argc<=idx || JS_IsUndefined(argv[idx]) || JS_IsNull(argv[idx]))
+      return;
+    double v = 0;
+    if(JS_IsException(number(ctx,argv[idx],v)))
+      return;
+    const int32_t target = std::max<int32_t>(minV, int32_t(v));
+    const int32_t cur    = npc->attribute(a);
+    if(target != cur)
+      npc->changeAttribute(a, target - cur, false);
+    };
+  applyAttr(0, ATR_HITPOINTSMAX, 10);
+  applyAttr(1, ATR_MANAMAX,      0);
+  applyAttr(2, ATR_STRENGTH,     1);
+  applyAttr(3, ATR_DEXTERITY,    1);
+  return JS_UNDEFINED;
+  }
+
+struct SkillDesc { const char* key; Talent talent; bool combat; };
+static constexpr SkillDesc AllSkills[] = {
+  {"1h",           TALENT_1H,               true},
+  {"2h",           TALENT_2H,               true},
+  {"bow",          TALENT_BOW,              true},
+  {"cbow",         TALENT_CROSSBOW,         true},
+  {"magic_circle", TALENT_MAGE,             false},
+  {"sneak",        TALENT_SNEAK,            false},
+  {"picklock",     TALENT_PICKLOCK,         false},
+  {"pickpocket",   TALENT_PICKPOCKET,       false},
+  {"acrobatics",   TALENT_ACROBAT,          false},
+  {"alchemy",      TALENT_ALCHEMY,          false},
+  {"smithing",     TALENT_SMITH,            false},
+  {"runes",        TALENT_RUNES,            false},
+  {"trophies",     TALENT_TAKEANIMALTROPHY, false},
+  };
+
+JSValue getSkills(JSContext* ctx, JSValueConst obj, int, JSValueConst*) {
+  Npc* npc = self(ctx,obj);
+  JSValue out = JS_NewObject(ctx);
+  if(npc==nullptr)
+    return out;
+  for(const auto& s : AllSkills) {
+    JSValue e = JS_NewObject(ctx);
+    const int32_t lvl = npc->talentSkill(s.talent);
+    const int32_t val = s.combat ? std::max(npc->hitChance(s.talent), npc->talentValue(s.talent))
+                                 : npc->talentValue(s.talent);
+    JS_SetPropertyStr(ctx, e, "level", JS_NewInt32(ctx, lvl));
+    JS_SetPropertyStr(ctx, e, "value", JS_NewInt32(ctx, val));
+    JS_SetPropertyStr(ctx, out, s.key, e);
+    }
+  return out;
+  }
+
+JSValue setSkills(JSContext* ctx, JSValueConst obj, int argc, JSValueConst* argv) {
+  Npc* npc = self(ctx,obj);
+  if(npc==nullptr || argc<1 || !JS_IsObject(argv[0]))
+    return JS_UNDEFINED;
+  for(const auto& s : AllSkills) {
+    JSValue entry = JS_GetPropertyStr(ctx, argv[0], s.key);
+    if(JS_IsObject(entry)) {
+      JSValue jlvl = JS_GetPropertyStr(ctx, entry, "level");
+      JSValue jval = JS_GetPropertyStr(ctx, entry, "value");
+      int32_t lvl = 0, val = 0;
+      if(JS_IsNumber(jlvl) && JS_ToInt32(ctx, &lvl, jlvl)==0) {
+        npc->setTalentSkill(s.talent, std::clamp<int32_t>(lvl, 0, 10));
+        }
+      if(JS_IsNumber(jval) && JS_ToInt32(ctx, &val, jval)==0) {
+        const int32_t clamped = std::clamp<int32_t>(val, 0, 100);
+        npc->setTalentValue(s.talent, clamped);
+        if(s.combat)
+          npc->setHitChance(s.talent, clamped);
+        }
+      JS_FreeValue(ctx, jlvl);
+      JS_FreeValue(ctx, jval);
+      }
+    JS_FreeValue(ctx, entry);
+    }
   return JS_UNDEFINED;
   }
 
@@ -628,6 +731,8 @@ void game::installNpc(JSContext* ctx) {
   getter(ctx,proto,"strength",  Strength);
   getter(ctx,proto,"dexterity", Dexterity);
   getter(ctx,proto,"experience",Experience);
+  getter(ctx,proto,"experienceNext",ExperienceNext);
+  getter(ctx,proto,"learningPoints",LearningPoints);
   getter(ctx,proto,"dead",      Dead);
   getter(ctx,proto,"guild",     GuildOf);
   getter(ctx,proto,"isPlayer",  IsPlayer);
@@ -651,6 +756,10 @@ void game::installNpc(JSContext* ctx) {
   js::fn(ctx,proto,"setHealth", setHealth,1);
   js::fn(ctx,proto,"revive",    revive,1);
   js::fn(ctx,proto,"setImmortal",setImmortal,1);
+  js::fn(ctx,proto,"setProgress",setProgress,4);
+  js::fn(ctx,proto,"setStats",setStats,4);
+  js::fn(ctx,proto,"getSkills",getSkills,0);
+  js::fn(ctx,proto,"setSkills",setSkills,1);
   js::fn(ctx,proto,"heal",      heal,1);
   js::fn(ctx,proto,"setMana",   setMana,1);
   js::fn(ctx,proto,"kill",      kill,0);

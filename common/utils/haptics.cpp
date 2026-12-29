@@ -10,8 +10,7 @@ std::vector<std::string> pendingDialogs;
 bool                     pendingReconnect = false;
 int                      pendingChatScroll = 0;
 int                      liveChatSize = 0;
-bool                     pendingOriginalOptions = false;
-std::vector<std::pair<std::string,int>> pendingSettings;
+std::vector<RatherBridge::SettingUpdate> pendingSettings;
 }
 
 std::vector<std::string> RatherBridge::drainChat() {
@@ -33,16 +32,9 @@ int RatherBridge::getLiveChatSize() {
   return liveChatSize;
   }
 
-bool RatherBridge::consumeOpenOriginalOptions() {
+std::vector<RatherBridge::SettingUpdate> RatherBridge::drainSettingUpdates() {
   std::lock_guard<std::mutex> lock(bridgeMtx);
-  const bool out = pendingOriginalOptions;
-  pendingOriginalOptions = false;
-  return out;
-  }
-
-std::vector<std::pair<std::string,int>> RatherBridge::drainSettingUpdates() {
-  std::lock_guard<std::mutex> lock(bridgeMtx);
-  std::vector<std::pair<std::string,int>> out;
+  std::vector<RatherBridge::SettingUpdate> out;
   out.swap(pendingSettings);
   return out;
   }
@@ -115,21 +107,45 @@ Java_org_opengothic_app_RatherBridge_nativeOnChatSizeChanged(JNIEnv*, jclass, ji
   }
 
 extern "C" JNIEXPORT void JNICALL
-Java_org_opengothic_app_RatherBridge_nativeOnOpenOriginalOptions(JNIEnv*, jclass) {
-  std::lock_guard<std::mutex> lock(bridgeMtx);
-  pendingOriginalOptions = true;
-  }
-
-extern "C" JNIEXPORT void JNICALL
 Java_org_opengothic_app_RatherBridge_nativeSetMobileSetting(JNIEnv* env, jclass, jstring jkey, jint val) {
   if(jkey==nullptr)
     return;
   const char* utf = env->GetStringUTFChars(jkey, nullptr);
   if(utf!=nullptr) {
     std::lock_guard<std::mutex> lock(bridgeMtx);
-    pendingSettings.emplace_back(utf, int(val));
+    RatherBridge::SettingUpdate u;
+    u.section = "MOBILE";
+    u.key     = utf;
+    u.intVal  = int(val);
+    u.kind    = 0;
+    pendingSettings.push_back(std::move(u));
     env->ReleaseStringUTFChars(jkey, utf);
     }
+  }
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_opengothic_app_RatherBridge_nativeSetSetting(JNIEnv* env, jclass, jstring jsec, jstring jkey, jstring jval, jint kind) {
+  if(jsec==nullptr || jkey==nullptr || jval==nullptr)
+    return;
+  const char* s = env->GetStringUTFChars(jsec, nullptr);
+  const char* k = env->GetStringUTFChars(jkey, nullptr);
+  const char* v = env->GetStringUTFChars(jval, nullptr);
+  if(s!=nullptr && k!=nullptr && v!=nullptr) {
+    RatherBridge::SettingUpdate u;
+    u.section = s;
+    u.key     = k;
+    u.strVal  = v;
+    u.kind    = int(kind);
+    try {
+      if(u.kind==0) u.intVal   = std::stoi(u.strVal);
+      if(u.kind==1) u.floatVal = std::stof(u.strVal);
+    } catch(...) {}
+    std::lock_guard<std::mutex> lock(bridgeMtx);
+    pendingSettings.push_back(std::move(u));
+    }
+  if(s!=nullptr) env->ReleaseStringUTFChars(jsec, s);
+  if(k!=nullptr) env->ReleaseStringUTFChars(jkey, k);
+  if(v!=nullptr) env->ReleaseStringUTFChars(jval, v);
   }
 
 extern "C" JNIEXPORT void JNICALL

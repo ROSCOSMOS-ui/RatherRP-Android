@@ -71,9 +71,9 @@ static void drawRatherNametags(float sw, float sh) {
     ImVec2 ts = ImGui::CalcTextSize(tg.name.c_str());
     ImVec2 p0(sx - ts.x * 0.5f - 7.f, sy - ts.y - 5.f);
     ImVec2 p1(sx + ts.x * 0.5f + 7.f, sy + 3.f);
-    dl->AddRectFilled(p0, p1, IM_COL32(18, 24, 28, 175), 6.f);
-    dl->AddRect(p0, p1, IM_COL32(115, 145, 138, 110), 6.f, 0, 1.f);
-    dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y - 1.f), IM_COL32(232, 238, 234, 245), tg.name.c_str());
+    dl->AddRectFilled(p0, p1, IM_COL32(9, 11, 12, 195), 4.f);
+    dl->AddRect(p0, p1, IM_COL32(198, 180, 140, 135), 4.f, 0, 1.f);
+    dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y - 1.f), IM_COL32(235, 228, 214, 250), tg.name.c_str());
   }
 }
 
@@ -202,8 +202,15 @@ void ModMenu::refresh() {
     auto updates = RatherBridge::drainSettingUpdates();
     if(!updates.empty()) {
       Resources::device().waitIdle();
-      for(const auto& kv : updates)
-        Gothic::settingsSetI("MOBILE", kv.first, kv.second);
+      for(const auto& u : updates) {
+        if(u.kind==1)
+          Gothic::settingsSetF(u.section, u.key, u.floatVal);
+        else if(u.kind==2)
+          Gothic::settingsSetS(u.section, u.key, u.strVal);
+        else
+          Gothic::settingsSetI(u.section, u.key, u.intVal);
+        }
+      Gothic::settingsSetI("MOBILE", "version", 12);
       Gothic::flushSettings();
       }
   }
@@ -245,11 +252,11 @@ static bool parseHexTag(const std::string& s, size_t pos, ImVec4& outCol) {
   }
 
 static void drawColoredChatLine(const std::string& line, float alpha, float maxWidth) {
-  ImVec4 curCol(0.91f, 0.94f, 0.93f, alpha);
+  ImVec4 curCol(0.92f, 0.89f, 0.84f, alpha);
   if(line.rfind("[Rather",0)==0 || line.rfind("[Сервер",0)==0 || line.rfind("[Система",0)==0)
-    curCol = ImVec4(0.62f, 0.80f, 0.72f, alpha);
+    curCol = ImVec4(0.78f, 0.71f, 0.55f, alpha);
   else if(line.rfind("[Ошибка",0)==0 || line.rfind("Error",0)==0)
-    curCol = ImVec4(0.84f, 0.48f, 0.46f, alpha);
+    curCol = ImVec4(0.76f, 0.47f, 0.43f, alpha);
 
   struct Span { std::string text; ImVec4 col; };
   std::vector<Span> spans;
@@ -335,11 +342,11 @@ void ModMenu::drawChatHud() {
 
   const float bgAlpha     = chatOpen ? 0.88f : (0.52f * alpha);
   const float borderAlpha = chatOpen ? 0.85f : (0.34f * alpha);
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.06f, 0.09f, 0.11f, bgAlpha));
-  ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.36f, 0.50f, 0.48f, borderAlpha));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.9f);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.035f, 0.043f, 0.047f, bgAlpha));
+  ImGui::PushStyleColor(ImGuiCol_Border,   ImVec4(0.78f, 0.71f, 0.55f, borderAlpha));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, chatOpen ? 1.2f : 0.85f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.f, 8.f));
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 11.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 4.f);
 
   if(ImGui::Begin("##rather_samp_chat", nullptr, flags)) {
     ImGui::SetWindowFontScale(fontScale);
@@ -347,13 +354,13 @@ void ModMenu::drawChatHud() {
     if(ImGui::BeginChild("##chat_scroll", ImVec2(0, -inputH), false, ImGuiWindowFlags_NoBackground)) {
       const float availW = std::max(80.f, ImGui::GetContentRegionAvail().x - 6.f);
       if(chatLines.empty()) {
-        ImGui::TextColored(ImVec4(0.68f, 0.78f, 0.76f, 0.90f * alpha), "Подключено — нажмите на чат, чтобы написать");
+        ImGui::TextColored(ImVec4(0.62f, 0.60f, 0.57f, 0.90f * alpha), "Подключено — нажмите на чат, чтобы написать");
         } else {
         const int total = int(chatLines.size());
         const int endIdx = std::max(0, total - chatScrollOffset);
         const int startIdx = std::max(0, endIdx - 24);
         if(chatScrollOffset > 0) {
-          ImGui::TextColored(ImVec4(0.56f, 0.78f, 0.70f, 0.95f), "▲ История чата (+%d ниже)", chatScrollOffset);
+          ImGui::TextColored(ImVec4(0.78f, 0.71f, 0.55f, 0.95f), "▲ История чата (+%d ниже)", chatScrollOffset);
           }
         for(int i = startIdx; i < endIdx; ++i) {
           drawColoredChatLine(chatLines[size_t(i)], alpha, availW);

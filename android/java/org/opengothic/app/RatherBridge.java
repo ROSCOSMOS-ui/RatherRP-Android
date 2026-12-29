@@ -2,6 +2,7 @@ package org.opengothic.app;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -49,8 +50,7 @@ import java.lang.ref.WeakReference;
 public final class RatherBridge {
     private static volatile WeakReference<Activity> activityRef = new WeakReference<>(null);
     private static volatile boolean chatDialogOpen = false;
-    private static volatile View chatOverlayView = null;
-    private static volatile ViewTreeObserver.OnGlobalLayoutListener chatLayoutListener = null;
+    private static volatile Dialog chatDialog = null;
     private static volatile boolean kickDialogOpen = false;
     private static volatile boolean customDialogOpen = false;
     private static volatile boolean pauseDialogOpen = false;
@@ -58,13 +58,17 @@ public final class RatherBridge {
     private static volatile String launchServer = "";
     private static volatile String launchIniPath = "";
 
-    private static final int COL_BG       = 0xF011181C;
-    private static final int COL_CARD     = 0xFF172126;
-    private static final int COL_STROKE   = 0xFF4B6665;
-    private static final int COL_ACCENT   = 0xFF45665E;
-    private static final int COL_ACCENT_S = 0xFF7CA197;
-    private static final int COL_TEXT     = 0xFFE2EAE8;
-    private static final int COL_MUTED    = 0xFF8FA4A2;
+    // Unified Rather RP Gothic Launcher Palette (Obsidian / Ivory / Muted Gold)
+    private static final int COL_BG       = 0xF5090B0C;
+    private static final int COL_CARD     = 0xFF121517;
+    private static final int COL_STROKE   = 0x66E2D6BE;
+    private static final int COL_GOLD     = 0xFFC6B48C;
+    private static final int COL_ACCENT   = 0xFF282217;
+    private static final int COL_ACCENT_S = 0xFFC6B48C;
+    private static final int COL_DANGER   = 0xFF3E1F1D;
+    private static final int COL_DANGER_S = 0xFFC2786E;
+    private static final int COL_TEXT     = 0xFFEBE4D6;
+    private static final int COL_MUTED    = 0xFF9D9A92;
 
     private RatherBridge() {}
 
@@ -108,8 +112,8 @@ public final class RatherBridge {
     private static native void nativeOnReconnect();
     private static native void nativeOnChatScroll(int delta);
     private static native void nativeOnChatSizeChanged(int pct);
-    private static native void nativeOnOpenOriginalOptions();
     private static native void nativeSetMobileSetting(String key, int val);
+    private static native void nativeSetSetting(String section, String key, String val, int kind);
 
     private static Typeface fontRegular = null;
     private static Typeface fontBold = null;
@@ -158,7 +162,7 @@ public final class RatherBridge {
 
     private static RippleDrawable rippleBox(int fill, int stroke, int rad, int strokePx) {
         GradientDrawable base = box(fill, stroke, rad, strokePx);
-        return new RippleDrawable(ColorStateList.valueOf(0x33A8C8C0), base, null);
+        return new RippleDrawable(ColorStateList.valueOf(0x33C6B48C), base, null);
     }
 
     private static void pressAnim(View v) {
@@ -173,34 +177,27 @@ public final class RatherBridge {
     }
 
     static boolean isChatOverlayOpen() {
-        return chatDialogOpen && chatOverlayView != null;
+        return chatDialogOpen && chatDialog != null && chatDialog.isShowing();
     }
 
     static void closeChatOverlay(final Activity act) {
         if (act == null) {
             chatDialogOpen = false;
-            chatOverlayView = null;
+            chatDialog = null;
             return;
         }
         act.runOnUiThread(() -> {
-            View overlay = chatOverlayView;
-            ViewTreeObserver.OnGlobalLayoutListener listener = chatLayoutListener;
-            chatOverlayView = null;
-            chatLayoutListener = null;
+            Dialog d = chatDialog;
+            chatDialog = null;
             chatDialogOpen = false;
-            try {
-                View decor = act.getWindow() != null ? act.getWindow().getDecorView() : null;
-                if (decor != null && listener != null) {
-                    decor.getViewTreeObserver().removeOnGlobalLayoutListener(listener);
-                }
-            } catch (Exception ignored) {}
-            if (overlay != null) {
+            if (d != null) {
                 try {
-                    InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.hideSoftInputFromWindow(overlay.getWindowToken(), 0);
+                    if (d.getCurrentFocus() != null) {
+                        InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.hideSoftInputFromWindow(d.getCurrentFocus().getWindowToken(), 0);
+                    }
                 } catch (Exception ignored) {}
-                ViewGroup parent = (ViewGroup) overlay.getParent();
-                if (parent != null) parent.removeView(overlay);
+                try { if (d.isShowing()) d.dismiss(); } catch (Exception ignored) {}
             }
             SystemUi.hideBars(act);
         });
@@ -230,178 +227,168 @@ public final class RatherBridge {
                 chatDialogOpen = false;
                 return;
             }
-            ViewGroup decor = (ViewGroup) act.getWindow().getDecorView();
-            if (decor == null) {
-                chatDialogOpen = false;
-                return;
-            }
+            try {
+                final Dialog dlg = new Dialog(act, android.R.style.Theme_Translucent_NoTitleBar);
+                dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                dlg.setCancelable(true);
+                dlg.setCanceledOnTouchOutside(true);
 
-            // Fullscreen transparent catcher inside GameActivity window — never steals window focus, game keeps rendering live!
-            FrameLayout container = new FrameLayout(act);
-            container.setBackgroundColor(0x00000000);
-            container.setClickable(true);
-            container.setOnClickListener(v -> closeChatOverlay(act));
+                // Transparent fullscreen root; WindowManager resizes Dialog window above IME keyboard automatically!
+                FrameLayout container = new FrameLayout(act);
+                container.setBackgroundColor(0x00000000);
+                container.setClickable(true);
+                container.setOnClickListener(v -> closeChatOverlay(act));
 
-            LinearLayout root = new LinearLayout(act);
-            root.setOrientation(LinearLayout.HORIZONTAL);
-            root.setGravity(Gravity.CENTER_VERTICAL);
-            root.setClickable(true);
-            root.setPadding(dp(act, 10), dp(act, 7), dp(act, 10), dp(act, 7));
-            root.setBackground(box(0xEB0E1519, 0xCC567471, dp(act, 24), dp(act, 1)));
+                LinearLayout root = new LinearLayout(act);
+                root.setOrientation(LinearLayout.HORIZONTAL);
+                root.setGravity(Gravity.CENTER_VERTICAL);
+                root.setClickable(true);
+                root.setPadding(dp(act, 10), dp(act, 7), dp(act, 10), dp(act, 7));
+                root.setBackground(box(0xF2090B0C, 0x99C6B48C, dp(act, 8), dp(act, 1)));
 
-            // Live scroll buttons ▲ ▼ — ImGui chat updates immediately behind the bar!
-            Button upBtn = new Button(act);
-            upBtn.setText("▲");
-            upBtn.setTextSize(13);
-            upBtn.setTextColor(COL_TEXT);
-            upBtn.setBackground(rippleBox(0xCC1B282E, 0x99587A7B, dp(act, 16), dp(act, 1)));
-            upBtn.setPadding(dp(act, 12), dp(act, 7), dp(act, 12), dp(act, 7));
-            upBtn.setMinWidth(0); upBtn.setMinimumWidth(0);
-            upBtn.setMinHeight(0); upBtn.setMinimumHeight(0);
-            pressAnim(upBtn);
-            upBtn.setOnClickListener(v -> nativeOnChatScroll(3));
-            LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-2, -2);
-            upLp.setMargins(0, 0, dp(act, 5), 0);
-            root.addView(upBtn, upLp);
+                Button upBtn = new Button(act);
+                upBtn.setText("▲");
+                upBtn.setTextSize(13);
+                upBtn.setTextColor(COL_GOLD);
+                upBtn.setBackground(rippleBox(0xE614181B, COL_STROKE, dp(act, 6), dp(act, 1)));
+                upBtn.setPadding(dp(act, 12), dp(act, 7), dp(act, 12), dp(act, 7));
+                upBtn.setMinWidth(0); upBtn.setMinimumWidth(0);
+                upBtn.setMinHeight(0); upBtn.setMinimumHeight(0);
+                pressAnim(upBtn);
+                upBtn.setOnClickListener(v -> nativeOnChatScroll(3));
+                LinearLayout.LayoutParams upLp = new LinearLayout.LayoutParams(-2, -2);
+                upLp.setMargins(0, 0, dp(act, 5), 0);
+                root.addView(upBtn, upLp);
 
-            Button dnBtn = new Button(act);
-            dnBtn.setText("▼");
-            dnBtn.setTextSize(13);
-            dnBtn.setTextColor(COL_TEXT);
-            dnBtn.setBackground(rippleBox(0xCC1B282E, 0x99587A7B, dp(act, 16), dp(act, 1)));
-            dnBtn.setPadding(dp(act, 12), dp(act, 7), dp(act, 12), dp(act, 7));
-            dnBtn.setMinWidth(0); dnBtn.setMinimumWidth(0);
-            dnBtn.setMinHeight(0); dnBtn.setMinimumHeight(0);
-            pressAnim(dnBtn);
-            dnBtn.setOnClickListener(v -> nativeOnChatScroll(-3));
-            LinearLayout.LayoutParams dnLp = new LinearLayout.LayoutParams(-2, -2);
-            dnLp.setMargins(0, 0, dp(act, 8), 0);
-            root.addView(dnBtn, dnLp);
+                Button dnBtn = new Button(act);
+                dnBtn.setText("▼");
+                dnBtn.setTextSize(13);
+                dnBtn.setTextColor(COL_GOLD);
+                dnBtn.setBackground(rippleBox(0xE614181B, COL_STROKE, dp(act, 6), dp(act, 1)));
+                dnBtn.setPadding(dp(act, 12), dp(act, 7), dp(act, 12), dp(act, 7));
+                dnBtn.setMinWidth(0); dnBtn.setMinimumWidth(0);
+                dnBtn.setMinHeight(0); dnBtn.setMinimumHeight(0);
+                pressAnim(dnBtn);
+                dnBtn.setOnClickListener(v -> nativeOnChatScroll(-3));
+                LinearLayout.LayoutParams dnLp = new LinearLayout.LayoutParams(-2, -2);
+                dnLp.setMargins(0, 0, dp(act, 8), 0);
+                root.addView(dnBtn, dnLp);
 
-            final EditText input = new EditText(act);
-            input.setSingleLine(true);
-            input.setFocusable(true);
-            input.setFocusableInTouchMode(true);
-            input.setHint("Написать в чат или /команду...");
-            input.setTextSize(17.5f);
-            input.setTypeface(font(act, false));
-            input.setTextColor(0xFFEEF5F3);
-            input.setHintTextColor(0xFF7B9391);
-            input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-            input.setBackground(box(0xCC090E11, 0x883F585A, dp(act, 18), dp(act, 1)));
-            input.setPadding(dp(act, 15), dp(act, 8), dp(act, 15), dp(act, 8));
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.f);
-            ip.setMargins(0, 0, dp(act, 8), 0);
-            root.addView(input, ip);
+                final EditText input = new EditText(act);
+                input.setSingleLine(true);
+                input.setFocusable(true);
+                input.setFocusableInTouchMode(true);
+                input.setHint("Написать в чат или /команду...");
+                input.setTextSize(17.5f);
+                input.setTypeface(font(act, false));
+                input.setTextColor(COL_TEXT);
+                input.setHintTextColor(COL_MUTED);
+                input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+                input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+                input.setBackground(box(0xE00C0F11, COL_STROKE, dp(act, 6), dp(act, 1)));
+                input.setPadding(dp(act, 14), dp(act, 8), dp(act, 14), dp(act, 8));
+                LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.f);
+                ip.setMargins(0, 0, dp(act, 8), 0);
+                root.addView(input, ip);
 
-            Button sendBtn = new Button(act);
-            sendBtn.setText("➤");
-            sendBtn.setAllCaps(false);
-            sendBtn.setTextSize(16);
-            sendBtn.setTypeface(font(act, true));
-            sendBtn.setTextColor(0xFFF3F8F6);
-            sendBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 18), dp(act, 1)));
-            sendBtn.setPadding(dp(act, 16), dp(act, 7), dp(act, 16), dp(act, 7));
-            sendBtn.setMinWidth(0); sendBtn.setMinimumWidth(0);
-            sendBtn.setMinHeight(0); sendBtn.setMinimumHeight(0);
-            pressAnim(sendBtn);
-            root.addView(sendBtn, new LinearLayout.LayoutParams(-2, -2));
+                Button sendBtn = new Button(act);
+                sendBtn.setText("➤");
+                sendBtn.setAllCaps(false);
+                sendBtn.setTextSize(16);
+                sendBtn.setTypeface(font(act, true));
+                sendBtn.setTextColor(0xFFF5EFE2);
+                sendBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 6), dp(act, 1)));
+                sendBtn.setPadding(dp(act, 16), dp(act, 7), dp(act, 16), dp(act, 7));
+                sendBtn.setMinWidth(0); sendBtn.setMinimumWidth(0);
+                sendBtn.setMinHeight(0); sendBtn.setMinimumHeight(0);
+                pressAnim(sendBtn);
+                root.addView(sendBtn, new LinearLayout.LayoutParams(-2, -2));
 
-            Button closeBtn = new Button(act);
-            closeBtn.setText("✕");
-            closeBtn.setTextSize(13);
-            closeBtn.setTextColor(COL_MUTED);
-            closeBtn.setBackground(rippleBox(0xAA192429, 0x774A6466, dp(act, 16), dp(act, 1)));
-            closeBtn.setPadding(dp(act, 11), dp(act, 7), dp(act, 11), dp(act, 7));
-            closeBtn.setMinWidth(0); closeBtn.setMinimumWidth(0);
-            closeBtn.setMinHeight(0); closeBtn.setMinimumHeight(0);
-            pressAnim(closeBtn);
-            closeBtn.setOnClickListener(v -> closeChatOverlay(act));
-            LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(-2, -2);
-            clLp.setMargins(dp(act, 6), 0, 0, 0);
-            root.addView(closeBtn, clLp);
+                Button closeBtn = new Button(act);
+                closeBtn.setText("✕");
+                closeBtn.setTextSize(13);
+                closeBtn.setTextColor(COL_MUTED);
+                closeBtn.setBackground(rippleBox(0xCC14181B, COL_STROKE, dp(act, 6), dp(act, 1)));
+                closeBtn.setPadding(dp(act, 11), dp(act, 7), dp(act, 11), dp(act, 7));
+                closeBtn.setMinWidth(0); closeBtn.setMinimumWidth(0);
+                closeBtn.setMinHeight(0); closeBtn.setMinimumHeight(0);
+                pressAnim(closeBtn);
+                closeBtn.setOnClickListener(v -> closeChatOverlay(act));
+                LinearLayout.LayoutParams clLp = new LinearLayout.LayoutParams(-2, -2);
+                clLp.setMargins(dp(act, 6), 0, 0, 0);
+                root.addView(closeBtn, clLp);
 
-            final Runnable doSend = () -> {
-                String txt = input.getText().toString().trim();
-                closeChatOverlay(act);
-                if (!txt.isEmpty())
-                    nativeOnChatSend(txt);
-            };
-            sendBtn.setOnClickListener(v -> doSend.run());
-            input.setOnEditorActionListener((v, actionId, event) -> {
-                if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                    doSend.run();
-                    return true;
-                }
-                return false;
-            });
-
-            // Position capsule dynamically right above the soft keyboard (IME) so arrows & input are always visible
-            final FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
-            );
-            final int sideMargin = dp(act, 16);
-            final int gapAboveKb = dp(act, 8);
-            barLp.setMargins(sideMargin, dp(act, 8), sideMargin, dp(act, 16));
-            container.addView(root, barLp);
-
-            final Runnable updateBarPosition = () -> {
-                try {
-                    int totalH = decor.getHeight();
-                    if (totalH <= 0) return;
-                    int imeBottom = 0;
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        WindowInsets wi = decor.getRootWindowInsets();
-                        if (wi != null) {
-                            imeBottom = wi.getInsets(WindowInsets.Type.ime()).bottom;
-                        }
+                final Runnable doSend = () -> {
+                    String txt = input.getText().toString().trim();
+                    closeChatOverlay(act);
+                    if (!txt.isEmpty())
+                        nativeOnChatSend(txt);
+                };
+                sendBtn.setOnClickListener(v -> doSend.run());
+                input.setOnEditorActionListener((v, actionId, event) -> {
+                    if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
+                        doSend.run();
+                        return true;
                     }
-                    if (imeBottom <= 0) {
-                        Rect r = new Rect();
-                        decor.getWindowVisibleDisplayFrame(r);
-                        int diff = totalH - r.bottom;
-                        if (diff > totalH / 6) {
-                            imeBottom = diff;
-                        }
-                    }
-                    int barH = root.getHeight() > 0 ? root.getHeight() : dp(act, 52);
-                    int maxBottom = Math.max(dp(act, 12), totalH - barH - dp(act, 12));
-                    int targetBottom = imeBottom > 0 ? Math.min(maxBottom, imeBottom + gapAboveKb) : dp(act, 18);
-                    if (barLp.bottomMargin != targetBottom) {
-                        barLp.bottomMargin = targetBottom;
-                        root.setLayoutParams(barLp);
-                    }
-                } catch (Exception ignored) {}
-            };
-
-            ViewTreeObserver.OnGlobalLayoutListener gl = updateBarPosition::run;
-            chatLayoutListener = gl;
-            decor.getViewTreeObserver().addOnGlobalLayoutListener(gl);
-            if (Build.VERSION.SDK_INT >= 20) {
-                container.setOnApplyWindowInsetsListener((v, insets) -> {
-                    updateBarPosition.run();
-                    return insets;
+                    return false;
                 });
+
+                final FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL
+                );
+                barLp.setMargins(dp(act, 14), dp(act, 8), dp(act, 14), dp(act, 10));
+                container.addView(root, barLp);
+
+                // Extra edge-to-edge IME inset guard for Android 15/16 devices
+                if (Build.VERSION.SDK_INT >= 30) {
+                    container.setOnApplyWindowInsetsListener((v, insets) -> {
+                        int imeB = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                        int navB = insets.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                        int padB = Math.max(0, imeB - navB);
+                        if (container.getPaddingBottom() != padB) {
+                            container.setPadding(0, 0, 0, padB);
+                        }
+                        return insets;
+                    });
+                }
+
+                dlg.setContentView(container, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ));
+                Window w = dlg.getWindow();
+                if (w != null) {
+                    w.setBackgroundDrawableResource(android.R.color.transparent);
+                    w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND
+                            | WindowManager.LayoutParams.FLAG_FULLSCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+                    w.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT);
+                    w.setGravity(Gravity.BOTTOM);
+                    w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                            | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+                }
+                dlg.setOnDismissListener(d -> {
+                    chatDialog = null;
+                    chatDialogOpen = false;
+                    SystemUi.hideBars(act);
+                });
+
+                chatDialog = dlg;
+                dlg.show();
+
+                input.post(() -> {
+                    input.requestFocus();
+                    try {
+                        InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_FORCED);
+                    } catch (Exception ignored) {}
+                });
+            } catch (Throwable ignored) {
+                chatDialog = null;
+                chatDialogOpen = false;
             }
-
-            chatOverlayView = container;
-            decor.addView(container, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ));
-
-            input.post(() -> {
-                input.requestFocus();
-                try {
-                    InputMethodManager imm = (InputMethodManager) act.getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
-                } catch (Exception ignored) {}
-                root.postDelayed(updateBarPosition, 120);
-                root.postDelayed(updateBarPosition, 320);
-            });
         });
     }
 
@@ -488,7 +475,7 @@ public final class RatherBridge {
                             LinearLayout row = new LinearLayout(act);
                             row.setOrientation(LinearLayout.VERTICAL);
                             row.setPadding(dp(act, 14), dp(act, 10), dp(act, 14), dp(act, 10));
-                            row.setBackground(rippleBox(COL_CARD, 0x88445E5E, dp(act, 12), dp(act, 1)));
+                            row.setBackground(rippleBox(COL_CARD, COL_STROKE, dp(act, 12), dp(act, 1)));
                             pressAnim(row);
 
                             TextView rt = new TextView(act);
@@ -502,7 +489,7 @@ public final class RatherBridge {
                                 TextView rs = new TextView(act);
                                 rs.setText(itemSub);
                                 rs.setTextSize(12);
-                                rs.setTextColor(0xFF7FA898);
+                                rs.setTextColor(COL_GOLD);
                                 row.addView(rs);
                             }
 
@@ -547,7 +534,7 @@ public final class RatherBridge {
                 btnCancel.setText(cancelTx);
                 btnCancel.setAllCaps(false);
                 btnCancel.setTextColor(COL_MUTED);
-                btnCancel.setBackground(rippleBox(0xFF1F2B30, 0xFF475F63, dp(act, 10), dp(act, 1)));
+                btnCancel.setBackground(rippleBox(COL_CARD, COL_STROKE, dp(act, 10), dp(act, 1)));
                 btnCancel.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
                 pressAnim(btnCancel);
                 btnCancel.setOnClickListener(v -> {
@@ -636,7 +623,7 @@ public final class RatherBridge {
             retry.setText("Повторить");
             retry.setAllCaps(false);
             retry.setTextColor(COL_TEXT);
-            retry.setBackground(rippleBox(0xFF233238, 0xFF567275, dp(act, 10), dp(act, 1)));
+            retry.setBackground(rippleBox(COL_CARD, COL_STROKE, dp(act, 10), dp(act, 1)));
             retry.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
             pressAnim(retry);
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
@@ -648,7 +635,7 @@ public final class RatherBridge {
             exit.setAllCaps(false);
             exit.setTextColor(0xFFF0E8E8);
             exit.setTypeface(font(act, true));
-            exit.setBackground(rippleBox(0xFF6B3C3A, 0xFF9C5D5A, dp(act, 10), dp(act, 1)));
+            exit.setBackground(rippleBox(COL_DANGER, COL_DANGER_S, dp(act, 10), dp(act, 1)));
             exit.setPadding(dp(act, 16), dp(act, 8), dp(act, 16), dp(act, 8));
             pressAnim(exit);
             btns.addView(exit);
@@ -706,12 +693,90 @@ public final class RatherBridge {
         return def;
     }
 
-    private static void writeMobileIni(Activity act, String key, int val) {
-        writeIniKeyToFile(activeIniFile(act), "MOBILE", key, val);
-        try { nativeSetMobileSetting(key, val); } catch (Throwable ignored) {}
+    private static String readIniStr(Activity act, String section, String key, String def) {
+        File f = activeIniFile(act);
+        if (!f.exists()) return def;
+        boolean inSec = false;
+        String targetSec = "[" + section + "]";
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String t = line.trim();
+                if (t.startsWith("[") && t.endsWith("]")) {
+                    inSec = t.equalsIgnoreCase(targetSec);
+                } else if (inSec) {
+                    int eq = t.indexOf('=');
+                    if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                        return t.substring(eq + 1).trim();
+                    }
+                }
+            }
+        } catch (IOException ignored) {}
+        return def;
     }
 
-    private static void writeIniKeyToFile(File f, String section, String key, int val) {
+    private static float readIniFloat(Activity act, String section, String key, float def) {
+        try {
+            return Float.parseFloat(readIniStr(act, section, key, String.valueOf(def)));
+        } catch (NumberFormatException ignored) {
+            return def;
+        }
+    }
+
+    private static void writeSettingInt(Activity act, String section, String key, int val) {
+        File f = activeIniFile(act);
+        writeIniKeyToFile(f, section, key, String.valueOf(val));
+        if ("MOBILE".equalsIgnoreCase(section)) {
+            writeIniKeyToFile(f, "MOBILE", "version", "12");
+        }
+        try { nativeSetSetting(section, key, String.valueOf(val), 0); } catch (Throwable ignored) {}
+    }
+
+    private static void writeSettingFloat(Activity act, String section, String key, String valStr) {
+        File f = activeIniFile(act);
+        writeIniKeyToFile(f, section, key, valStr);
+        try { nativeSetSetting(section, key, valStr, 1); } catch (Throwable ignored) {}
+    }
+
+    private static void writeMobileIni(Activity act, String key, int val) {
+        writeSettingInt(act, "MOBILE", key, val);
+    }
+
+    private static void applySafeModeLive(Activity act, boolean enable) {
+        if (enable) {
+            writeSettingInt(act, "MOBILE", "safemode", 1);
+            writeSettingInt(act, "MOBILE", "resolution", 25);
+            writeSettingInt(act, "MOBILE", "shadows", 0);
+            writeSettingInt(act, "MOBILE", "effects", 0);
+            writeSettingInt(act, "MOBILE", "fps", 30);
+            writeSettingInt(act, "MOBILE", "reflections", 0);
+            writeSettingInt(act, "MOBILE", "rain", 0);
+            writeSettingInt(act, "MOBILE", "wetground", 0);
+            writeSettingInt(act, "PERFORMANCE", "sightValue", 1);
+            writeSettingFloat(act, "ENGINE", "zVobFarClipZScale", "0.4");
+            writeSettingInt(act, "ENGINE", "zEnvMappingEnabled", 0);
+            writeSettingInt(act, "ENGINE", "zCloudShadowScale", 0);
+            writeSettingInt(act, "ENGINE", "zWaterAniEnabled", 0);
+            writeSettingFloat(act, "INTERNAL", "texDetailIndex", "0.25");
+        } else {
+            writeSettingInt(act, "MOBILE", "safemode", 0);
+            writeSettingInt(act, "MOBILE", "resolution", 50);
+            writeSettingInt(act, "MOBILE", "shadows", 256);
+            writeSettingInt(act, "MOBILE", "effects", 0);
+            writeSettingInt(act, "MOBILE", "fps", 30);
+            writeSettingInt(act, "MOBILE", "reflections", 1);
+            writeSettingInt(act, "MOBILE", "rain", 2);
+            writeSettingInt(act, "MOBILE", "wetground", 2);
+            writeSettingInt(act, "PERFORMANCE", "sightValue", 4);
+            writeSettingFloat(act, "ENGINE", "zVobFarClipZScale", "1.0");
+            writeSettingInt(act, "ENGINE", "zEnvMappingEnabled", 1);
+            writeSettingInt(act, "ENGINE", "zCloudShadowScale", 1);
+            writeSettingInt(act, "ENGINE", "zWaterAniEnabled", 1);
+            writeSettingFloat(act, "INTERNAL", "texDetailIndex", "1.0");
+        }
+    }
+
+    private static void writeIniKeyToFile(File f, String section, String key, String val) {
         List<String> lines = new ArrayList<>();
         if (f.exists()) {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
@@ -798,56 +863,164 @@ public final class RatherBridge {
     }
 
     private static void showInGameSettings(final Activity act) {
-        final int rawRes = readMobileIni(act, "resolution", 50);
-        final int res  = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
-        final int sh   = sanitizeShadow(readMobileIni(act, "shadows", 256));
-        final int rawFps = readMobileIni(act, "fps", 30);
-        final int fps  = (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30;
-        final int rawBtn = readMobileIni(act, "buttons", 120);
-        final int btn  = (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120;
-        final int rawOpa = readMobileIni(act, "opacity", 100);
-        final int opa  = (rawOpa >= 20 && rawOpa <= 100) ? rawOpa : 100;
-        final int rawSens = readMobileIni(act, "sensitivity", 100);
-        final int sens = (rawSens >= 60 && rawSens <= 180) ? rawSens : 100;
-        final int vib  = readMobileIni(act, "vibration", 1);
-        final int rawCsz = readMobileIni(act, "chatsize", 100);
-        final int csz  = (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100;
-        final String[] items = {
+        if (act == null || act.isFinishing()) return;
+        final boolean safe = readMobileIni(act, "safemode", 0) != 0;
+        final int rawRes   = readMobileIni(act, "resolution", 50);
+        final int res      = (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50;
+        final int sh       = sanitizeShadow(readMobileIni(act, "shadows", 256));
+        final int ssao     = readMobileIni(act, "effects", 0);
+        final int rawFps   = readMobileIni(act, "fps", 30);
+        final int fps      = (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30;
+        final int refl     = readMobileIni(act, "reflections", 1);
+        final int rain     = readMobileIni(act, "rain", 2);
+        final int wet      = readMobileIni(act, "wetground", 2);
+        final int rawBtn   = readMobileIni(act, "buttons", 120);
+        final int btn      = (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120;
+        final int rawOpa   = readMobileIni(act, "opacity", 100);
+        final int opa      = (rawOpa >= 20 && rawOpa <= 100) ? rawOpa : 100;
+        final int rawSens  = readMobileIni(act, "sensitivity", 100);
+        final int sens     = (rawSens >= 60 && rawSens <= 180) ? rawSens : 100;
+        final int vib      = readMobileIni(act, "vibration", 1);
+        final int strf     = readMobileIni(act, "strafe", 1);
+        final int lock     = readMobileIni(act, "autolock", 0);
+        final int rawCsz   = readMobileIni(act, "chatsize", 100);
+        final int csz      = (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100;
+        final int sfxPct   = Math.round(Math.max(0f, Math.min(1f, readIniFloat(act, "SOUND", "soundVolume", 1.0f))) * 100f);
+        final int musPct   = Math.round(Math.max(0f, Math.min(1f, readIniFloat(act, "SOUND", "musicVolume", 0.8f))) * 100f);
+
+        final String[] rainNames = {"Выкл", "Слабый", "Обычный", "Сильный"};
+        final String[] wetNames  = {"Выкл", "Тёмная", "С отражениями"};
+
+        LinearLayout root = new LinearLayout(act);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(act, 20), dp(act, 16), dp(act, 20), dp(act, 14));
+        root.setBackground(box(COL_BG, COL_STROKE, dp(act, 8), dp(act, 1)));
+
+        TextView tvTitle = new TextView(act);
+        tvTitle.setText("НАСТРОЙКИ RATHER");
+        tvTitle.setTextSize(17.5f);
+        tvTitle.setTypeface(font(act, true));
+        tvTitle.setTextColor(COL_GOLD);
+        tvTitle.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(act);
+        tvSub.setText("Применяются сразу и сохраняются автоматически");
+        tvSub.setTextSize(11.5f);
+        tvSub.setTextColor(COL_MUTED);
+        tvSub.setGravity(Gravity.CENTER_HORIZONTAL);
+        tvSub.setPadding(0, dp(act, 2), 0, dp(act, 10));
+        root.addView(tvSub);
+
+        final AlertDialog dlg = new AlertDialog.Builder(act)
+                .setView(root)
+                .setCancelable(true)
+                .create();
+
+        ScrollView sv = new ScrollView(act);
+        LinearLayout list = new LinearLayout(act);
+        list.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(list);
+        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(-1, dp(act, 210));
+        svp.setMargins(0, 0, 0, dp(act, 12));
+        root.addView(sv, svp);
+
+        final String[] labels = {
+            "Безопасный режим: " + (safe ? "ВКЛ (мин. графика)" : "Выкл"),
             "3D-разрешение: " + res + "%",
             "Тени: " + shadowLabel(sh),
+            "SSAO эффекты: " + (ssao != 0 ? "Вкл" : "Выкл"),
             "Лимит FPS: " + fps,
+            "Отражения воды: " + (refl != 0 ? "Вкл" : "Выкл"),
+            "Дождь: " + rainNames[Math.max(0, Math.min(3, rain))],
+            "Мокрая земля: " + wetNames[Math.max(0, Math.min(2, wet))],
             "Размер кнопок: " + btn + "%",
             "Прозрачность кнопок: " + opa + "%",
             "Чувствительность: " + sens + "%",
             "Вибрация: " + (vib != 0 ? "Вкл" : "Выкл"),
-            "Размер шрифта чата: " + csz + "%"
+            "Кнопки стрейфа: " + (strf != 0 ? "Вкл" : "Выкл"),
+            "Автоприцел: " + (lock != 0 ? "Вкл" : "Выкл"),
+            "Размер шрифта чата: " + csz + "%",
+            "Громкость звуков: " + sfxPct + "%",
+            "Громкость музыки: " + musPct + "%"
         };
-        new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                .setTitle("Настройки Rather (применяются сразу)")
-                .setItems(items, (d, which) -> {
-                    if (which == 0) writeMobileIni(act, "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
-                    else if (which == 1) writeMobileIni(act, "shadows", nextShadow(sh));
-                    else if (which == 2) writeMobileIni(act, "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
-                    else if (which == 3) writeMobileIni(act, "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
-                    else if (which == 4) writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
-                    else if (which == 5) writeMobileIni(act, "sensitivity", sens >= 180 ? 60 : sens + 20);
-                    else if (which == 6) writeMobileIni(act, "vibration", vib != 0 ? 0 : 1);
-                    else if (which == 7) {
+
+        for (int i = 0; i < labels.length; ++i) {
+            final int which = i;
+            Button row = new Button(act);
+            row.setText(labels[i]);
+            row.setAllCaps(false);
+            row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            row.setTextSize(14f);
+            row.setTypeface(font(act, which == 0));
+            row.setTextColor(which == 0 && safe ? COL_GOLD : COL_TEXT);
+            row.setBackground(rippleBox(which == 0 && safe ? COL_ACCENT : COL_CARD, which == 0 && safe ? COL_GOLD : COL_STROKE, dp(act, 6), dp(act, 1)));
+            row.setPadding(dp(act, 14), dp(act, 9), dp(act, 14), dp(act, 9));
+            row.setMinHeight(0); row.setMinimumHeight(0);
+            pressAnim(row);
+            row.setOnClickListener(v -> {
+                if (which == 0) {
+                    applySafeModeLive(act, !safe);
+                } else {
+                    if (safe && which <= 7) writeMobileIni(act, "safemode", 0);
+                    if (which == 1) writeMobileIni(act, "resolution", res == 25 ? 50 : res == 50 ? 75 : res == 75 ? 100 : 25);
+                    else if (which == 2) writeMobileIni(act, "shadows", nextShadow(sh));
+                    else if (which == 3) writeMobileIni(act, "effects", ssao != 0 ? 0 : 1);
+                    else if (which == 4) writeMobileIni(act, "fps", fps == 30 ? 45 : fps == 45 ? 60 : 30);
+                    else if (which == 5) writeMobileIni(act, "reflections", refl != 0 ? 0 : 1);
+                    else if (which == 6) writeMobileIni(act, "rain", (rain + 1) % 4);
+                    else if (which == 7) writeMobileIni(act, "wetground", (wet + 1) % 3);
+                    else if (which == 8) writeMobileIni(act, "buttons", btn < 80 ? 80 : btn < 100 ? 100 : btn < 120 ? 120 : btn < 140 ? 140 : 60);
+                    else if (which == 9) writeMobileIni(act, "opacity", opa < 50 ? 50 : opa < 75 ? 75 : opa < 100 ? 100 : 30);
+                    else if (which == 10) writeMobileIni(act, "sensitivity", sens >= 180 ? 60 : sens + 20);
+                    else if (which == 11) writeMobileIni(act, "vibration", vib != 0 ? 0 : 1);
+                    else if (which == 12) writeMobileIni(act, "strafe", strf != 0 ? 0 : 1);
+                    else if (which == 13) writeMobileIni(act, "autolock", lock != 0 ? 0 : 1);
+                    else if (which == 14) {
                         int nextCsz = csz >= 150 ? 70 : csz + 10;
                         writeMobileIni(act, "chatsize", nextCsz);
                         nativeOnChatSizeChanged(nextCsz);
+                    } else if (which == 15) {
+                        int nextSfx = sfxPct >= 100 ? 0 : sfxPct + 25;
+                        writeSettingInt(act, "SOUND", "soundEnabled", nextSfx > 0 ? 1 : 0);
+                        writeSettingFloat(act, "SOUND", "soundVolume", String.format(java.util.Locale.US, "%.2f", nextSfx / 100.0f));
+                    } else if (which == 16) {
+                        int nextMus = musPct >= 100 ? 0 : musPct + 25;
+                        writeSettingInt(act, "SOUND", "musicEnabled", nextMus > 0 ? 1 : 0);
+                        writeSettingFloat(act, "SOUND", "musicVolume", String.format(java.util.Locale.US, "%.2f", nextMus / 100.0f));
                     }
-                    showInGameSettings(act);
-                })
-                .setNegativeButton("Назад", (d, w) -> {
-                    pauseDialogOpen = false;
-                    showPauseMenu();
-                })
-                .setOnCancelListener(d -> {
-                    pauseDialogOpen = false;
-                    SystemUi.hideBars(act);
-                })
-                .show();
+                }
+                dlg.dismiss();
+                showInGameSettings(act);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, 0, 0, dp(act, 6));
+            list.addView(row, lp);
+        }
+
+        Button backBtn = new Button(act);
+        backBtn.setText("Назад в меню");
+        backBtn.setAllCaps(false);
+        backBtn.setTextColor(COL_TEXT);
+        backBtn.setTypeface(font(act, true));
+        backBtn.setBackground(rippleBox(COL_ACCENT, COL_ACCENT_S, dp(act, 6), dp(act, 1)));
+        backBtn.setPadding(dp(act, 16), dp(act, 9), dp(act, 16), dp(act, 9));
+        backBtn.setMinHeight(0); backBtn.setMinimumHeight(0);
+        pressAnim(backBtn);
+        backBtn.setOnClickListener(v -> {
+            dlg.dismiss();
+            pauseDialogOpen = false;
+            showPauseMenu();
+        });
+        root.addView(backBtn, new LinearLayout.LayoutParams(-1, -2));
+
+        dlg.setOnCancelListener(d -> {
+            pauseDialogOpen = false;
+            SystemUi.hideBars(act);
+        });
+        if (dlg.getWindow() != null)
+            dlg.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        dlg.show();
     }
 
     public static void showPauseMenu() {
@@ -862,24 +1035,24 @@ public final class RatherBridge {
             }
             LinearLayout root = new LinearLayout(act);
             root.setOrientation(LinearLayout.VERTICAL);
-            root.setPadding(dp(act, 22), dp(act, 18), dp(act, 22), dp(act, 18));
-            root.setBackground(box(COL_BG, COL_STROKE, dp(act, 18), dp(act, 1)));
+            root.setPadding(dp(act, 24), dp(act, 20), dp(act, 24), dp(act, 20));
+            root.setBackground(box(COL_BG, COL_STROKE, dp(act, 8), dp(act, 1)));
 
             TextView tvTitle = new TextView(act);
-            tvTitle.setText("Rather RP");
-            tvTitle.setTextSize(19);
+            tvTitle.setText("RATHER RP");
+            tvTitle.setTextSize(21);
             tvTitle.setTypeface(font(act, true));
-            tvTitle.setTextColor(COL_TEXT);
+            tvTitle.setTextColor(COL_GOLD);
             tvTitle.setGravity(Gravity.CENTER_HORIZONTAL);
             root.addView(tvTitle);
 
             String nick = getSavedNick();
             TextView tvSub = new TextView(act);
             tvSub.setText(nick.isEmpty() ? "Меню паузы" : ("Персонаж: " + nick));
-            tvSub.setTextSize(12.5f);
+            tvSub.setTextSize(13f);
             tvSub.setTextColor(COL_MUTED);
             tvSub.setGravity(Gravity.CENTER_HORIZONTAL);
-            tvSub.setPadding(0, dp(act, 4), 0, dp(act, 14));
+            tvSub.setPadding(0, dp(act, 4), 0, dp(act, 16));
             root.addView(tvSub);
 
             final AlertDialog dlg = new AlertDialog.Builder(act)
@@ -890,23 +1063,22 @@ public final class RatherBridge {
             final Runnable[] actions = {
                 () -> { dlg.dismiss(); },
                 () -> { dlg.dismiss(); showInGameSettings(act); },
-                () -> { dlg.dismiss(); nativeOnOpenOriginalOptions(); },
                 () -> { dlg.dismiss(); nativeOnReconnect(); },
                 () -> { dlg.dismiss(); act.finish(); }
             };
-            final String[] labels = {"Продолжить", "Настройки Rather", "Настройки игры (оригинал)", "Переподключиться", "Выйти в лаунчер"};
-            final int[] fills   = {COL_ACCENT, COL_CARD, 0xFF1F2B30, 0xFF233238, 0xFF6B3C3A};
-            final int[] strokes = {COL_ACCENT_S, COL_STROKE, 0xFF5A7578, 0xFF567275, 0xFF9C5D5A};
+            final String[] labels = {"Продолжить", "Настройки", "Переподключиться", "Выйти в лаунчер"};
+            final int[] fills   = {COL_ACCENT, COL_CARD, COL_CARD, COL_DANGER};
+            final int[] strokes = {COL_ACCENT_S, COL_STROKE, COL_STROKE, COL_DANGER_S};
 
             for (int i = 0; i < labels.length; ++i) {
                 final int idx = i;
                 Button b = new Button(act);
                 b.setText(labels[i]);
                 b.setAllCaps(false);
-                b.setTextSize(14.5f);
-                b.setTypeface(font(act, i == 0 || i == 4));
-                b.setTextColor(COL_TEXT);
-                b.setBackground(rippleBox(fills[i], strokes[i], dp(act, 11), dp(act, 1)));
+                b.setTextSize(15f);
+                b.setTypeface(font(act, i == 0 || i == 3));
+                b.setTextColor(i == 0 ? 0xFFF5EFE2 : COL_TEXT);
+                b.setBackground(rippleBox(fills[i], strokes[i], dp(act, 6), dp(act, 1)));
                 b.setPadding(dp(act, 16), dp(act, 10), dp(act, 16), dp(act, 10));
                 b.setMinHeight(0);
                 b.setMinimumHeight(0);

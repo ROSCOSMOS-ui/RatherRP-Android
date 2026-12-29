@@ -1,14 +1,12 @@
-// The tab of the co-op in the menu of the mods (F10 on a computer, the button of the mods on a phone): host a game or
-// join one, see who is in it. It is drawn with ui, see docs/MODS.md. The keyboard of the screen comes by itself
-// when a field of text has the focus.
+// Вкладка подключения Rather RP (оформление в едином готическом стиле лаунчера)
 "use strict";
 
-const Gold = [0.82, 0.66, 0.34, 1];
-const Green = [0.45, 0.85, 0.45, 1];
-const Amber = [0.95, 0.78, 0.30, 1];
-const Orange = [0.95, 0.60, 0.30, 1];
+const Gold   = [0.776, 0.706, 0.549, 1]; // #c6b48c
+const Ivory  = [0.922, 0.894, 0.839, 1]; // #ebe4d6
+const Sage   = [0.541, 0.722, 0.659, 1]; // #8ab8a8
+const Amber  = [0.780, 0.663, 0.435, 1]; // #c7a96f
+const Crimson = [0.761, 0.471, 0.431, 1]; // #c2786e
 
-/// coop: createCoop(), ui: the widgets, env.saveName(name) keeps the name between the games
 function createPanel(ui, coop, env = {}) {
     let nameField = "";
     let lastName = null;
@@ -25,16 +23,16 @@ function createPanel(ui, coop, env = {}) {
     }
 
     function name(s) {
-        // the name that the mod has is the name in the field, until the player types another one
         if (!ui.anyActive() && s.name !== lastName) {
             nameField = s.name;
             lastName = s.name;
         }
-        ui.textDisabled("Your name");
-        ui.setNextWidth(-(ui.textWidth("Set") + ui.fontSize() * 2.4));
+        ui.withColor(Gold, () => ui.text("RATHER RP"));
+        ui.textDisabled("Имя персонажа");
+        ui.setNextWidth(-(ui.textWidth("Сохранить") + ui.fontSize() * 2.4));
         nameField = ui.inputText("##coopname", nameField);
         ui.sameLine();
-        if (ui.button("Set") && nameField.trim() !== "") {
+        if (ui.button("Сохранить") && nameField.trim() !== "") {
             coop.setName(nameField.trim());
             env.saveName?.(nameField.trim());
         }
@@ -42,30 +40,19 @@ function createPanel(ui, coop, env = {}) {
     }
 
     function offline(s, line) {
-        ui.withColor(Gold, () => ui.text("Host a game"));
-        ui.textWrapped("The other players join with the address of this device, which is shown after the game has started. " +
-                       "All the devices have to be in the same network (Wi-Fi), or this one has to be reachable from the Internet.");
-        ui.setNextWidth(ui.fontSize() * 6);
-        hostPort = ui.inputText("Port##host", hostPort, "decimal");
-        ui.sameLine();
-        if (ui.button("Host", -1, line))
-            attempt(() => coop.host(Number(hostPort || 7777)));
-
-        ui.spacing();
-        ui.separator();
-        ui.withColor(Gold, () => ui.text("Join a game"));
-        ui.textDisabled("Address of the host, for example 192.168.0.12");
+        ui.withColor(Gold, () => ui.text("Подключение к серверу"));
+        ui.textDisabled("Адрес сервера (например 127.0.0.1 или IP:порт)");
         ui.setNextWidth(-ui.fontSize() * 7.5);
         addressField = ui.inputText("##coopaddr", addressField);
         ui.sameLine();
         ui.setNextWidth(ui.fontSize() * 5);
         joinPort = ui.inputText("##coopport", joinPort, "decimal");
-        if (ui.button("Join", -1, line) && addressField.trim() !== "")
+        if (ui.button("Подключиться", -1, line) && addressField.trim() !== "")
             attempt(() => coop.join(addressField.trim(), Number(joinPort || 7777)));
 
         if (s.recent.length > 0) {
             ui.spacing();
-            ui.textDisabled("Games that you have joined");
+            ui.textDisabled("Недавние серверы");
             s.recent.forEach((entry, i) => {
                 ui.withId("recent" + i, () => {
                     if (!ui.button(entry, -1, line)) return;
@@ -76,38 +63,45 @@ function createPanel(ui, coop, env = {}) {
                 });
             });
         }
+
+        ui.spacing();
+        ui.separator();
+        ui.withColor(Gold, () => ui.text("Локальный хост (LAN)"));
+        ui.setNextWidth(ui.fontSize() * 6);
+        hostPort = ui.inputText("Порт##host", hostPort, "decimal");
+        ui.sameLine();
+        if (ui.button("Создать", -1, line))
+            attempt(() => coop.host(Number(hostPort || 7777)));
     }
 
     function online(s, line) {
         if (s.mode === "host") {
-            ui.withColor(Green, () => ui.text(`Hosting on port ${s.port}`));
+            ui.withColor(Sage, () => ui.text(`Хост запущен на порту ${s.port}`));
             if (s.addresses.length === 0) {
-                ui.textWrapped("The address of this device is not known: look it up in the settings of the network.");
+                ui.textWrapped("IP устройства не определён — проверь настройки Wi-Fi.");
             } else {
-                ui.textWrapped("The others join with:");
+                ui.textWrapped("Адрес для подключения:");
                 for (const a of s.addresses)
-                    ui.withColor(Gold, () => ui.withScale(1.3, () => ui.text(`${a}:${s.port}`)));
+                    ui.withColor(Gold, () => ui.withScale(1.25, () => ui.text(`${a}:${s.port}`)));
             }
         } else if (s.connected) {
-            ui.withColor(Green, () => ui.text("You are in the game of the host"));
+            ui.withColor(Sage, () => ui.text("Подключено к серверу Rather RP"));
         } else {
-            ui.withColor(Amber, () => ui.text("Connecting..."));
+            ui.withColor(Amber, () => ui.text("Подключение к серверу..."));
         }
 
         ui.spacing();
-        ui.textDisabled("Players");
-        ui.bullet(`${s.name} (you)`);
+        ui.withColor(Gold, () => ui.text("Игроки онлайн"));
+        ui.withColor(Ivory, () => ui.bullet(`${s.name} (вы)`));
         for (const p of s.players)
-            ui.bullet(p.world ? `${p.name}, ${p.world}` : p.name);
+            ui.bullet(p.world ? `${p.name} — ${p.world}` : p.name);
 
-        if (s.mode === "client" && s.connected) {
-            ui.textDisabled(`Characters of the host: ${s.puppets}`);
-            if (s.mismatch > 0)
-                ui.withColor(Orange, () => ui.textWrapped(`${s.mismatch} do not match: both players should start a new game`));
+        if (s.mode === "client" && s.connected && s.mismatch > 0) {
+            ui.withColor(Crimson, () => ui.textWrapped(`Несовпадение объектов: ${s.mismatch}`));
         }
 
         ui.spacing();
-        if (ui.button(s.mode === "host" ? "Stop the game" : "Leave", -1, line))
+        if (ui.button(s.mode === "host" ? "Остановить хост" : "Отключиться", -1, line))
             attempt(() => coop.leave());
     }
 
