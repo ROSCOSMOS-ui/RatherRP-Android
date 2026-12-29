@@ -1090,7 +1090,7 @@ void Interactive::setState(int st) {
   const int prev = state;
   state = st;
   onStateChanged();
-  if(prev!=st && !isContainer() && Scripting::ModHost::inst().hasHandlers("world:mob_state")) {
+  if(prev!=st && !isContainer() && world.tickCount() > 0 && world.player() != nullptr && Scripting::ModHost::inst().hasHandlers("world:mob_state")) {
     std::string tagStr(tag());
     std::string schemeStr(schemeName());
     const Tempest::Vec3 pos = position();
