@@ -59,6 +59,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -936,12 +937,13 @@ public final class LauncherActivity extends Activity {
             return;
         }
 
+        final String engineSrv = resolveHostToIpv4(srv);
         File workDir = WorkDir.forGame(this, GAME_FOLDER, rootDir);
-        writeRatherConfig(workDir, nick, srv);
+        writeRatherConfig(workDir, nick, engineSrv);
         // На случай если движок читает WorkDir.current(this)
         File curWorkDir = WorkDir.current(this);
         if (curWorkDir != null && !curWorkDir.equals(workDir)) {
-            writeRatherConfig(curWorkDir, nick, srv);
+            writeRatherConfig(curWorkDir, nick, engineSrv);
         }
 
         Texts.writeGameLanguage(new File(external, GAME_FOLDER), Texts.steamLanguage(), false);
@@ -954,7 +956,7 @@ public final class LauncherActivity extends Activity {
         File activeIni = iniFile();
         try {
             File launchJson = new File(getFilesDir(), "rather_launch.json");
-            String payload = "{\"nick\":\"" + jsonEsc(nick) + "\",\"server\":\"" + jsonEsc(srv)
+            String payload = "{\"nick\":\"" + jsonEsc(nick) + "\",\"server\":\"" + jsonEsc(engineSrv)
                     + "\",\"ini\":\"" + jsonEsc(activeIni.getAbsolutePath()) + "\"}\n";
             try (FileOutputStream out = new FileOutputStream(launchJson)) {
                 out.write(payload.getBytes(StandardCharsets.UTF_8));
@@ -963,11 +965,38 @@ public final class LauncherActivity extends Activity {
 
         Intent gameIntent = new Intent(this, GameActivity.class);
         gameIntent.putExtra("rather_nick", nick);
-        gameIntent.putExtra("rather_server", srv);
+        gameIntent.putExtra("rather_server", engineSrv);
         gameIntent.putExtra("rather_ini_path", activeIni.getAbsolutePath());
         pauseBgVideo();
         pauseBgm();
         startActivity(gameIntent);
+    }
+
+    private static String resolveHostToIpv4(String rawSrv) {
+        if (rawSrv == null || rawSrv.isEmpty()) return DEFAULT_SERVER;
+        String s = rawSrv.trim();
+        if (s.startsWith("tcp://")) s = s.substring(6);
+        String host = s;
+        String portPart = "";
+        int colon = s.lastIndexOf(':');
+        if (colon > 0 && colon < s.length() - 1) {
+            host = s.substring(0, colon).trim();
+            portPart = s.substring(colon);
+        }
+        if (host.matches("\\d+\\.\\d+\\.\\d+\\.\\d+")) return host + portPart;
+        final String targetHost = host;
+        final String[] resolved = {targetHost};
+        Thread t = new Thread(() -> {
+            try {
+                InetAddress addr = InetAddress.getByName(targetHost);
+                if (addr != null && addr.getHostAddress() != null && !addr.getHostAddress().isEmpty()) {
+                    resolved[0] = addr.getHostAddress();
+                }
+            } catch (Throwable ignored) {}
+        }, "RatherDnsResolve");
+        t.start();
+        try { t.join(1400); } catch (InterruptedException ignored) {}
+        return resolved[0] + portPart;
     }
 
     private static String jsonEsc(String v) {

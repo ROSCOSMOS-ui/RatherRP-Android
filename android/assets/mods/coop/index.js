@@ -62,6 +62,10 @@ let applyingMobSync = false;    // key -> { instance, x, y, z }
 
 const visualTracker = new Visual.Tracker();
 const playersInfo = new Map();
+const avatarBubbles = new Map(); // id -> { text, style, until }
+let lastLocalAttackMs = 0;
+let lastHurtLogMs = 0;
+let lastHitAckLogMs = 0;
 
 const env = {
   net,
@@ -733,7 +737,7 @@ events.on("net:connect", (e) => {
     name: getNickname(),
     instance: (player && player.valid && player.instance) ? player.instance : "PC_HERO",
   });
-  chatPush("{#8AB8A8}[Rather RP v12] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
+  chatPush("{#8AB8A8}[Rather RP] {#EEF4F2}Подключено! Нажмите на чат, чтобы открыть.");
   env.log("info", "CONNECTED v12 nick=" + getNickname());
 });
 
@@ -1156,7 +1160,36 @@ events.on("net:message", (e) => {
       break;
 
     case "hurt":
-      if (player && player.valid && Number.isFinite(msg.d)) player.heal(-msg.d);
+      if (player && player.valid && Number.isFinite(msg.d) && !godModeActive) {
+        const dmg = Math.max(1, Math.trunc(msg.d));
+        player.heal(-dmg);
+        lastPosSent = 0; // мгновенно отправляем обновлённое HP атакующему
+        if (msg.pvp && msg.fromName && (clock - lastHurtLogMs) >= 900) {
+          lastHurtLogMs = clock;
+          chatPush(`{#E07A72}⚔ ${msg.fromName} {#EEF4F2}нанёс вам {#E07A72}${dmg} {#EEF4F2}урона`);
+        }
+      }
+      break;
+
+    case "pvp_hit_ack":
+      if (Number.isFinite(msg.targetId)) {
+        avatars.setHp(msg.targetId, msg.hp, msg.mhp);
+        if (msg.targetName && Number.isFinite(msg.d) && (clock - lastHitAckLogMs) >= 700) {
+          lastHitAckLogMs = clock;
+          chatPush(`{#D8C088}⚔ Попадание по ${msg.targetName}: {#E07A72}-${Math.trunc(msg.d)} HP`);
+        }
+      }
+      break;
+
+    case "bubble":
+      if (Number.isFinite(msg.id) && typeof msg.text === "string" && msg.text.trim()) {
+        const ttl = Math.max(2000, Math.min(9000, Number(msg.ttl) || 5500));
+        avatarBubbles.set(msg.id, {
+          text: msg.text.replace(/[|\n\r]/g, " ").trim().slice(0, 110),
+          style: typeof msg.style === "string" ? msg.style : "say",
+          until: clock + ttl,
+        });
+      }
       break;
 
     case "shot":
@@ -1336,8 +1369,24 @@ events.on("tick", ({ dt, time }) => {
     deathSent = false;
   }
 
+  // Мгновенная отправка выстрелов/заклинаний в каждом кадре
+  const shotsNow = env.takeShots();
+  if (shotsNow && shotsNow.length > 0) {
+    lastLocalAttackMs = time;
+    for (const s of shotsNow) {
+      sendMsg({ t: "shot", s: [s[0], round(s[1]), round(s[2]), round(s[3]), round(s[4]), round(s[5]), round(s[6])] });
+    }
+  }
+  if (player.weaponState > 0) {
+    lastLocalAttackMs = time;
+  }
+
   avatars.tick(dt, (targetId, damage) => {
-    if (isNpcHost && damage > 0) sendMsg({ t: "hurt", target: targetId, d: round(damage) });
+    if (damage <= 0) return;
+    const localCombat = (player.weaponState > 0 || (time - lastLocalAttackMs) < 2400);
+    if (localCombat || isNpcHost) {
+      sendMsg({ t: "hurt", target: targetId, d: round(damage), pvp: localCombat ? 1 : 0 });
+    }
   });
 
   if (typeof ui !== "undefined" && typeof ui.setNametags === "function") {
@@ -1345,27 +1394,43 @@ events.on("tick", ({ dt, time }) => {
     for (const [id, av] of avatars.list) {
       if (av.npc && av.npc.valid) {
         const cleanName = (av.info.name || "").replace(/[|\n\r]/g, " ");
-        tags.push(`${cleanName}|${av.follow.x}|${av.follow.y + 115}|${av.follow.z}`);
+        const yOff = av.unc ? 130 : 205;
+        const hpFrac = (Number.isFinite(av.hp) && Number.isFinite(av.mhp) && av.mhp > 0)
+          ? Math.max(0, Math.min(1, av.hp / av.mhp)).toFixed(3)
+          : "";
+        let bText = "";
+        let bStyle = "";
+        const bub = avatarBubbles.get(id);
+        if (bub) {
+          if (time <= bub.until) {
+            bText = bub.text;
+            bStyle = bub.style;
+          } else {
+            avatarBubbles.delete(id);
+          }
+        }
+        tags.push(`${cleanName}|${av.follow.x}|${av.follow.y + yOff}|${av.follow.z}|${hpFrac}|${bText}|${bStyle}`);
       }
     }
     try { ui.setNametags(tags.join("\n")); } catch (_) {}
   }
 
   const rx = round(player.x), ry = round(player.y), rz = round(player.z), ra = round(player.rotation);
-  const moved = (Math.abs(rx - lastSentX) >= 2 || Math.abs(ry - lastSentY) >= 2 || Math.abs(rz - lastSentZ) >= 2 || Math.abs(ra - lastSentA) >= 2 || player.health !== lastSentHp);
-  const sendInterval = moved ? TICK_SEND_MS : 200;
+  const look = visualTracker.next(
+    player.animation() || [],
+    player.weaponState || 0,
+    player.weaponItem || "",
+    player.overlays || [],
+    player.armor || "",
+    player.rangedItem || "",
+    time
+  );
+  const hpChanged = (player.health !== lastSentHp);
+  const moved = (Math.abs(rx - lastSentX) >= 2 || Math.abs(ry - lastSentY) >= 2 || Math.abs(rz - lastSentZ) >= 2 || Math.abs(ra - lastSentA) >= 2);
+  const sendInterval = (look !== null || hpChanged) ? 25 : (moved ? TICK_SEND_MS : 200);
   if (time - lastPosSent >= sendInterval) {
     lastPosSent = time;
     lastSentX = rx; lastSentY = ry; lastSentZ = rz; lastSentA = ra; lastSentHp = player.health;
-    const look = visualTracker.next(
-      player.animation() || [],
-      player.weaponState || 0,
-      player.weaponItem || "",
-      player.overlays || [],
-      player.armor || "",
-      player.rangedItem || "",
-      time
-    );
     sendMsg({
       t: "p",
       seq: ++posSeq,
@@ -1379,11 +1444,6 @@ events.on("tick", ({ dt, time }) => {
       unc: player.unconscious ? 1 : 0,
       ...(look || {}),
     });
-
-    const shots = env.takeShots();
-    for (const s of shots) {
-      sendMsg({ t: "shot", s: [s[0], round(s[1]), round(s[2]), round(s[3]), round(s[4]), round(s[5]), round(s[6])] });
-    }
   }
 
   // Синхронизация прочих изменений инвентаря (зелья, еда, торговля, квесты, лут)

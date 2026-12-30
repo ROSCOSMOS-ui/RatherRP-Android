@@ -13,6 +13,8 @@
 #include "resources.h"
 #include "camera.h"
 #include <sstream>
+#include <locale>
+#include <cmath>
 #include <mutex>
 #include <vector>
 #include <chrono>
@@ -21,11 +23,57 @@
 
 using namespace Tempest;
 
-struct RatherNametag { std::string name; float x, y, z; };
+struct RatherNametag {
+  std::string name;
+  float       x = 0.f, y = 0.f, z = 0.f;
+  float       hpFrac = -1.f;
+  std::string bubble;
+  std::string style;
+};
 static std::mutex sNametagMtx;
 static std::vector<RatherNametag> sNametags;
 static bool sHudVisible = true;
 void ModMenu::setHudVisible(bool v) { sHudVisible = v; }
+
+static bool parseClassicFloat(const std::string& s, float& out) {
+  std::istringstream iss(s);
+  iss.imbue(std::locale::classic());
+  float v = 0.f;
+  if(!(iss >> v) || !std::isfinite(v)) return false;
+  out = v;
+  return true;
+}
+
+static std::string wrapUtf8TwoLines(const std::string& src, size_t maxCharsPerLine) {
+  std::vector<size_t> starts;
+  for(size_t i = 0; i < src.size(); ) {
+    starts.push_back(i);
+    unsigned char c = static_cast<unsigned char>(src[i]);
+    size_t step = (c < 0x80) ? 1 : (c < 0xE0) ? 2 : (c < 0xF0) ? 3 : 4;
+    i = std::min(src.size(), i + step);
+  }
+  const size_t total = starts.size();
+  if(total <= maxCharsPerLine) return src;
+  size_t splitIdx = maxCharsPerLine;
+  for(size_t k = maxCharsPerLine; k > maxCharsPerLine / 2; --k) {
+    if(src[starts[k]] == ' ') { splitIdx = k; break; }
+  }
+  size_t splitByte = starts[splitIdx];
+  std::string line1 = src.substr(0, splitByte);
+  size_t l2Start = (splitByte < src.size() && src[splitByte] == ' ') ? splitByte + 1 : splitByte;
+  std::string rest = src.substr(l2Start);
+  std::vector<size_t> rStarts;
+  for(size_t i = 0; i < rest.size(); ) {
+    rStarts.push_back(i);
+    unsigned char c = static_cast<unsigned char>(rest[i]);
+    size_t step = (c < 0x80) ? 1 : (c < 0xE0) ? 2 : (c < 0xF0) ? 3 : 4;
+    i = std::min(rest.size(), i + step);
+  }
+  if(rStarts.size() > maxCharsPerLine) {
+    rest = rest.substr(0, rStarts[maxCharsPerLine - 1]) + "...";
+  }
+  return line1 + "\n" + rest;
+}
 
 void ModMenu::setNametags(const std::string& data) {
   std::vector<RatherNametag> next;
@@ -33,18 +81,29 @@ void ModMenu::setNametags(const std::string& data) {
   std::string line;
   while(std::getline(ss, line)) {
     if(line.empty()) continue;
-    size_t p1 = line.find("|");
-    size_t p2 = p1==std::string::npos ? p1 : line.find("|", p1+1);
-    size_t p3 = p2==std::string::npos ? p2 : line.find("|", p2+1);
-    if(p3==std::string::npos) continue;
+    std::vector<std::string> parts;
+    size_t start = 0;
+    while(true) {
+      size_t p = line.find('|', start);
+      if(p == std::string::npos) {
+        parts.push_back(line.substr(start));
+        break;
+      }
+      parts.push_back(line.substr(start, p - start));
+      start = p + 1;
+    }
+    if(parts.size() < 4) continue;
     RatherNametag t;
-    t.name = line.substr(0, p1);
-    try {
-      t.x = std::stof(line.substr(p1+1, p2-p1-1));
-      t.y = std::stof(line.substr(p2+1, p3-p2-1));
-      t.z = std::stof(line.substr(p3+1));
-      next.push_back(std::move(t));
-    } catch(...) {}
+    t.name = parts[0];
+    if(!parseClassicFloat(parts[1], t.x) || !parseClassicFloat(parts[2], t.y) || !parseClassicFloat(parts[3], t.z))
+      continue;
+    if(parts.size() >= 5 && !parts[4].empty()) {
+      float hf = -1.f;
+      if(parseClassicFloat(parts[4], hf)) t.hpFrac = std::clamp(hf, 0.f, 1.f);
+    }
+    if(parts.size() >= 6) t.bubble = parts[5];
+    if(parts.size() >= 7) t.style  = parts[6];
+    next.push_back(std::move(t));
   }
   std::lock_guard<std::mutex> lk(sNametagMtx);
   sNametags = std::move(next);
@@ -58,23 +117,76 @@ static void drawRatherNametags(float sw, float sh) {
   if(!cam) return;
   auto vp = cam->viewProj();
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
+  ImFont* font = ImGui::GetFont();
+  const float baseFontPx = std::clamp(sh * 0.0185f, 13.5f, 20.f);
   for(const auto& tg : tags) {
-    if(tg.name.empty()) continue;
+    if(tg.name.empty() && tg.bubble.empty()) continue;
     float pw = 1.f;
     Tempest::Vec3 pos(tg.x, tg.y, tg.z);
     vp.project(pos.x, pos.y, pos.z, pw);
-    if(pw <= 0.f) continue;
+    if(pw <= 20.f || pw > 3200.f) continue;
     pos /= pw;
     if(pos.z < 0.f || pos.z > 1.f) continue;
     const float sx = (0.5f * pos.x + 0.5f) * sw;
     const float sy = (0.5f * pos.y + 0.5f) * sh;
-    if(sx < -120.f || sx > sw + 120.f || sy < -60.f || sy > sh + 60.f) continue;
-    ImVec2 ts = ImGui::CalcTextSize(tg.name.c_str());
-    ImVec2 p0(sx - ts.x * 0.5f - 7.f, sy - ts.y - 5.f);
-    ImVec2 p1(sx + ts.x * 0.5f + 7.f, sy + 3.f);
-    dl->AddRectFilled(p0, p1, IM_COL32(9, 11, 12, 195), 4.f);
-    dl->AddRect(p0, p1, IM_COL32(198, 180, 140, 135), 4.f, 0, 1.f);
-    dl->AddText(ImVec2(sx - ts.x * 0.5f, sy - ts.y - 1.f), IM_COL32(235, 228, 214, 250), tg.name.c_str());
+    if(sx < -160.f || sx > sw + 160.f || sy < -100.f || sy > sh + 80.f) continue;
+
+    const float distFade  = (pw > 2200.f) ? std::clamp(1.f - (pw - 2200.f) / 1000.f, 0.f, 1.f) : 1.f;
+    if(distFade <= 0.02f) continue;
+    const float distScale = std::clamp(1.06f - (pw - 250.f) * 0.00016f, 0.72f, 1.06f);
+    const float namePx    = baseFontPx * distScale;
+    const int   a255      = int(245.f * distFade);
+
+    float topY = sy;
+
+    if(!tg.name.empty()) {
+      ImVec2 ts = font->CalcTextSizeA(namePx, 360.f, 0.f, tg.name.c_str());
+      const float tx = sx - ts.x * 0.5f;
+      const float ty = sy - ts.y;
+      dl->AddText(font, namePx, ImVec2(tx + 1.f, ty + 1.f), IM_COL32(6, 7, 8, int(220.f * distFade)), tg.name.c_str());
+      dl->AddText(font, namePx, ImVec2(tx, ty), IM_COL32(242, 236, 224, a255), tg.name.c_str());
+      topY = ty;
+
+      if(tg.hpFrac >= 0.f && tg.hpFrac < 0.995f) {
+        const float bw = std::clamp(std::max(ts.x * 0.9f, 46.f * distScale), 42.f, 86.f);
+        const float bh = std::max(3.f, 3.5f * distScale);
+        const float bx0 = sx - bw * 0.5f;
+        const float by0 = sy + 2.f;
+        dl->AddRectFilled(ImVec2(bx0 - 1.f, by0 - 1.f), ImVec2(bx0 + bw + 1.f, by0 + bh + 1.f), IM_COL32(8, 10, 11, int(195.f * distFade)), 2.f);
+        if(tg.hpFrac > 0.f) {
+          dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx0 + bw * tg.hpFrac, by0 + bh), IM_COL32(198, 76, 68, int(235.f * distFade)), 1.5f);
+        }
+      }
+    }
+
+    if(!tg.bubble.empty()) {
+      const float bubPx = std::max(12.f, namePx * 0.92f);
+      const std::string wrapped = wrapUtf8TwoLines(tg.bubble, 34);
+      ImVec2 bs = font->CalcTextSizeA(bubPx, 340.f, 0.f, wrapped.c_str());
+      const float padX = 8.f * distScale;
+      const float padY = 4.5f * distScale;
+      const float bx0 = sx - bs.x * 0.5f - padX;
+      const float bx1 = sx + bs.x * 0.5f + padX;
+      const float by1 = topY - 5.f;
+      const float by0 = by1 - bs.y - padY * 2.f;
+
+      ImU32 borderCol = IM_COL32(198, 180, 140, int(155.f * distFade));
+      ImU32 textCol   = IM_COL32(244, 239, 230, int(248.f * distFade));
+      if(tg.style == "me" || tg.style == "do") {
+        borderCol = IM_COL32(194, 166, 232, int(170.f * distFade));
+        textCol   = IM_COL32(226, 206, 248, int(248.f * distFade));
+      } else if(tg.style == "shout") {
+        borderCol = IM_COL32(232, 184, 96, int(195.f * distFade));
+        textCol   = IM_COL32(252, 224, 152, int(252.f * distFade));
+      } else if(tg.style == "whisper") {
+        borderCol = IM_COL32(138, 174, 200, int(150.f * distFade));
+        textCol   = IM_COL32(192, 214, 230, int(232.f * distFade));
+      }
+
+      dl->AddRectFilled(ImVec2(bx0, by0), ImVec2(bx1, by1), IM_COL32(10, 12, 14, int(184.f * distFade)), 5.f);
+      dl->AddRect(ImVec2(bx0, by0), ImVec2(bx1, by1), borderCol, 5.f, 0, 1.f);
+      dl->AddText(font, bubPx, ImVec2(bx0 + padX, by0 + padY), textCol, wrapped.c_str());
+    }
   }
 }
 

@@ -29,8 +29,11 @@ class Avatars {
             this.list.delete(id);
             av = undefined;
         }
-        // the player has become another character: the avatar looks like the new one
-        if (av && state.in !== undefined && av.instance !== undefined && state.in !== av.instance) {
+        // the player has become another character OR respawned after death: recreate avatar cleanly
+        if (av && (
+            (state.in !== undefined && av.instance !== undefined && state.in !== av.instance)
+            || (av.npc.dead && Number.isFinite(state.hp) && state.hp > 0)
+        )) {
             this.remove(id);
             av = undefined;
         }
@@ -42,12 +45,32 @@ class Avatars {
                 this.env.log("warn", `cannot make the character of ${info.name}, there is no instance ${name}`);
                 return;
             }
-            av = { npc, follow: new Follower(state.x, state.y, state.z, state.a), info, look: {}, instance: state.in };
+            av = {
+                npc,
+                follow: new Follower(state.x, state.y, state.z, state.a),
+                info,
+                look: {},
+                instance: state.in,
+                hp: Number.isFinite(state.hp) ? state.hp : 100,
+                mhp: Number.isFinite(state.mhp) && state.mhp > 0 ? state.mhp : 100,
+                unc: !!state.unc,
+            };
             this.list.set(id, av);
         }
+        if (info && info.name) av.info = info;
         av.follow.target(state.x, state.y, state.z, state.a);
-        av.hp = state.hp;
+        if (Number.isFinite(state.hp)) av.hp = state.hp;
+        if (Number.isFinite(state.mhp) && state.mhp > 0) av.mhp = state.mhp;
+        av.unc = !!state.unc;
         Visual.apply(av.npc, state, av.look);
+    }
+
+    setHp(id, hp, mhp) {
+        const av = this.list.get(id);
+        if (!av) return;
+        if (Number.isFinite(hp)) av.hp = Math.max(0, hp);
+        if (Number.isFinite(mhp) && mhp > 0) av.mhp = mhp;
+        if (av.hp === 0 && av.npc.valid && !av.npc.dead) av.npc.kill();
     }
 
     /// every frame
@@ -58,7 +81,7 @@ class Avatars {
                 this.list.delete(id);
                 continue;
             }
-            if (av.follow.step(dt, 80, 700)) {
+            if (av.follow.step(dt, 62, 700)) {
                 av.npc.setPosition(av.follow.x, av.follow.y, av.follow.z);
                 av.npc.setRotation(av.follow.a);
             }
