@@ -1,3 +1,5 @@
+#include <sstream>
+#include <locale>
 #include "haptics.h"
 #include "tts.h"
 
@@ -137,8 +139,15 @@ Java_org_opengothic_app_RatherBridge_nativeSetSetting(JNIEnv* env, jclass, jstri
     u.strVal  = v;
     u.kind    = int(kind);
     try {
-      if(u.kind==0) u.intVal   = std::stoi(u.strVal);
-      if(u.kind==1) u.floatVal = std::stof(u.strVal);
+      if(u.kind==0) {
+        u.intVal = std::stoi(u.strVal);
+      } else if(u.kind==1) {
+        std::istringstream iss(u.strVal);
+        iss.imbue(std::locale::classic());
+        float fv = 0.f;
+        if(iss >> fv)
+          u.floatVal = fv;
+      }
     } catch(...) {}
     std::lock_guard<std::mutex> lock(bridgeMtx);
     pendingSettings.push_back(std::move(u));

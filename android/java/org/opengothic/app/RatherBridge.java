@@ -178,7 +178,7 @@ public final class RatherBridge {
     }
 
     static boolean isChatOverlayOpen() {
-        return chatDialogOpen && chatDialog != null && chatDialog.isShowing();
+        return chatDialogOpen;
     }
 
     static void closeChatOverlay(final Activity act) {
@@ -377,6 +377,7 @@ public final class RatherBridge {
                 });
 
                 chatDialog = dlg;
+                chatDialogOpen = true;
                 dlg.show();
 
                 input.post(() -> {

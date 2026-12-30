@@ -44,10 +44,21 @@ abstract class EngineActivity extends NativeActivity {
 
     @Override
     public void onWindowFocusChanged(boolean focused) {
+        // Keep the native engine running while the in-game Rather chat dialog has focus
+        if (!focused && RatherBridge.isChatOverlayOpen()) {
+            LifecycleLog.note("window focus false ignored (chat open)");
+            return;
+        }
         super.onWindowFocusChanged(focused);
         LifecycleLog.note("window focus " + focused);
         if (focused)
             SystemUi.hideBars(this);
+    }
+
+    @Override
+    protected void onPause() {
+        RatherBridge.closeChatOverlay(this);
+        super.onPause();
     }
 
     @Override

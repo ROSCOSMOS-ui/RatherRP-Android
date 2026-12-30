@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Matrix;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -27,6 +28,8 @@ import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -82,7 +85,15 @@ public final class LauncherActivity extends Activity {
     private SharedPreferences prefs;
     private File external;
     private FrameLayout rootLayout;
+    private TextureView bgVideoView;
+    private MediaPlayer bgVideoPlayer;
+    private Surface bgVideoSurface;
+    private boolean bgVideoPrepared = false;
+    private int bgVideoPosMs = 0;
+    private int bgVideoWidth = 1280;
+    private int bgVideoHeight = 720;
     private WebView webView;
+    private View fallbackView;
     private EditText fallbackNickInput;
     private TextView fallbackStatusText;
     private volatile String currentNick = "Player";
@@ -95,7 +106,6 @@ public final class LauncherActivity extends Activity {
     private volatile boolean statusFetchInFlight = false;
     private MediaPlayer bgmPlayer;
     private boolean bgmPrepared = false;
-    private boolean bgmMuted = false;
     private boolean activityResumed = false;
     private long lastPlayClickMs = 0L;
     private boolean waitingForFolderPermission;
@@ -121,7 +131,6 @@ public final class LauncherActivity extends Activity {
         prefs = getSharedPreferences(SteamBridge.PREFS, MODE_PRIVATE);
         String saved = sanitizeNick(prefs.getString("rather_nick", ""));
         currentNick = saved.isEmpty() ? "Player" : saved;
-        bgmMuted = prefs.getBoolean("rather_bgm_muted", false);
         SystemUi.hideBars(this);
         setContentView(buildUi());
         WorkDir.prepare(this);
@@ -146,6 +155,7 @@ public final class LauncherActivity extends Activity {
         ensureFirstRunIni();
         refreshStatus();
         fetchServerStatusAsync();
+        startBgVideoIfAllowed();
         startBgmIfAllowed();
         if (waitingForFolderPermission && hasStorageAccess()) {
             waitingForFolderPermission = false;
@@ -159,6 +169,7 @@ public final class LauncherActivity extends Activity {
         activityResumed = false;
         super.onPause();
         saveCurrentNick();
+        pauseBgVideo();
         pauseBgm();
         if (webView != null) {
             try {
@@ -171,6 +182,11 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onDestroy() {
         activityResumed = false;
+        releaseBgVideo();
+        if (bgVideoSurface != null) {
+            try { bgVideoSurface.release(); } catch (Throwable ignored) {}
+            bgVideoSurface = null;
+        }
         releaseBgm();
         destroyWebViewSafely();
         super.onDestroy();
@@ -210,19 +226,178 @@ public final class LauncherActivity extends Activity {
     private View buildUi() {
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(COL_BG);
+        bgVideoView = createBgVideoView();
+        rootLayout.addView(bgVideoView, new FrameLayout.LayoutParams(-1, -1));
         mountWebViewOrFallback();
         return rootLayout;
+    }
+
+    private TextureView createBgVideoView() {
+        TextureView tv = new TextureView(this);
+        tv.setOpaque(true);
+        tv.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture surface, int width, int height) {
+                if (bgVideoSurface != null) {
+                    try { bgVideoSurface.release(); } catch (Throwable ignored) {}
+                }
+                bgVideoSurface = new Surface(surface);
+                applyBgVideoCrop(width, height);
+                startBgVideoIfAllowed();
+            }
+
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture surface, int width, int height) {
+                applyBgVideoCrop(width, height);
+            }
+
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture surface) {
+                releaseBgVideo();
+                if (bgVideoSurface != null) {
+                    try { bgVideoSurface.release(); } catch (Throwable ignored) {}
+                    bgVideoSurface = null;
+                }
+                return true;
+            }
+
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture surface) {}
+        });
+        return tv;
+    }
+
+    private void applyBgVideoCrop(int viewW, int viewH) {
+        if (bgVideoView == null || viewW <= 0 || viewH <= 0 || bgVideoWidth <= 0 || bgVideoHeight <= 0) return;
+        float viewRatio = (float) viewW / (float) viewH;
+        float videoRatio = (float) bgVideoWidth / (float) bgVideoHeight;
+        float scaleX = 1.0f;
+        float scaleY = 1.0f;
+        if (videoRatio > viewRatio) {
+            scaleX = videoRatio / viewRatio;
+        } else {
+            scaleY = viewRatio / videoRatio;
+        }
+        Matrix m = new Matrix();
+        m.setScale(scaleX, scaleY, viewW * 0.5f, viewH * 0.5f);
+        bgVideoView.setTransform(m);
+    }
+
+    private void startBgVideoIfAllowed() {
+        if (!activityResumed || isActivityDead()) return;
+        if (bgVideoSurface == null || !bgVideoSurface.isValid()) return;
+        try {
+            if (bgVideoPlayer != null) {
+                try { bgVideoPlayer.setSurface(bgVideoSurface); } catch (Throwable ignored) {}
+                if (bgVideoPrepared && !bgVideoPlayer.isPlaying()) {
+                    bgVideoPlayer.start();
+                }
+                return;
+            }
+            bgVideoPrepared = false;
+            MediaPlayer mp = new MediaPlayer();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                mp.setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build());
+            }
+            boolean loaded = false;
+            try (AssetFileDescriptor afd = getAssets().openFd("launcher/assets/bg_loop.mp4")) {
+                mp.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
+                loaded = true;
+            } catch (Throwable ignored) {}
+
+            if (!loaded) {
+                File cached = new File(getCacheDir(), "rather_bg_loop_v17.mp4");
+                if (!cached.exists() || cached.length() < 65536) {
+                    try (InputStream in = getAssets().open("launcher/assets/bg_loop.mp4");
+                         FileOutputStream out = new FileOutputStream(cached)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                }
+                mp.setDataSource(cached.getAbsolutePath());
+            }
+
+            mp.setSurface(bgVideoSurface);
+            mp.setLooping(true);
+            mp.setVolume(0.95f, 0.95f);
+            mp.setOnVideoSizeChangedListener((player, w, h) -> {
+                if (w > 0 && h > 0) {
+                    bgVideoWidth = w;
+                    bgVideoHeight = h;
+                    if (bgVideoView != null) {
+                        applyBgVideoCrop(bgVideoView.getWidth(), bgVideoView.getHeight());
+                    }
+                }
+            });
+            mp.setOnErrorListener((player, what, extra) -> {
+                releaseBgVideo();
+                return true;
+            });
+            mp.setOnPreparedListener(player -> {
+                bgVideoPrepared = true;
+                if (bgVideoView != null) {
+                    applyBgVideoCrop(bgVideoView.getWidth(), bgVideoView.getHeight());
+                }
+                if (bgVideoPosMs > 0) {
+                    try {
+                        int dur = player.getDuration();
+                        if (dur > 0 && bgVideoPosMs < dur - 250) {
+                            player.seekTo(bgVideoPosMs);
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                if (activityResumed && !isActivityDead() && player == bgVideoPlayer) {
+                    try { player.start(); } catch (Throwable ignored) {}
+                }
+            });
+            bgVideoPlayer = mp;
+            mp.prepareAsync();
+        } catch (Throwable ignored) {
+            releaseBgVideo();
+        }
+    }
+
+    private void pauseBgVideo() {
+        if (bgVideoPlayer != null && bgVideoPrepared) {
+            try {
+                bgVideoPosMs = bgVideoPlayer.getCurrentPosition();
+            } catch (Throwable ignored) {}
+            try {
+                if (bgVideoPlayer.isPlaying()) bgVideoPlayer.pause();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void releaseBgVideo() {
+        if (bgVideoPlayer != null && bgVideoPrepared) {
+            try {
+                bgVideoPosMs = bgVideoPlayer.getCurrentPosition();
+            } catch (Throwable ignored) {}
+        }
+        bgVideoPrepared = false;
+        if (bgVideoPlayer != null) {
+            try { bgVideoPlayer.stop(); } catch (Throwable ignored) {}
+            try { bgVideoPlayer.release(); } catch (Throwable ignored) {}
+            bgVideoPlayer = null;
+        }
     }
 
     private void mountWebViewOrFallback() {
         if (rootLayout == null) return;
         destroyWebViewSafely();
-        rootLayout.removeAllViews();
+        if (fallbackView != null) {
+            try { rootLayout.removeView(fallbackView); } catch (Throwable ignored) {}
+            fallbackView = null;
+        }
         fallbackNickInput = null;
         fallbackStatusText = null;
         try {
             WebView wv = new WebView(this);
-            wv.setBackgroundColor(COL_BG);
+            wv.setBackgroundColor(Color.TRANSPARENT);
             wv.setOverScrollMode(View.OVER_SCROLL_NEVER);
             wv.setVerticalScrollBarEnabled(false);
             wv.setHorizontalScrollBarEnabled(false);
@@ -243,6 +418,7 @@ public final class LauncherActivity extends Activity {
                 public void onPageFinished(WebView view, String url) {
                     super.onPageFinished(view, url);
                     pushInitToWeb();
+                    pushSettingsToWeb();
                     fetchServerStatusAsync();
                 }
 
@@ -260,7 +436,8 @@ public final class LauncherActivity extends Activity {
             rootLayout.addView(wv, new FrameLayout.LayoutParams(-1, -1));
         } catch (Throwable ignored) {
             webView = null;
-            rootLayout.addView(buildFallbackUi(), new FrameLayout.LayoutParams(-1, -1));
+            fallbackView = buildFallbackUi();
+            rootLayout.addView(fallbackView, new FrameLayout.LayoutParams(-1, -1));
         }
     }
 
@@ -344,11 +521,80 @@ public final class LauncherActivity extends Activity {
             o.put("clientVersion", APP_VERSION);
             o.put("nick", currentNick);
             o.put("folderReady", isInstallation(gameRoot()));
-            o.put("bgmMuted", bgmMuted);
             return o.toString();
         } catch (Throwable ignored) {
             return "{}";
         }
+    }
+
+    private String buildSettingsJson() {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("safeMode", isSafeModeEnabled());
+            int rawRes = readIniInt("MOBILE", "resolution", 50);
+            o.put("resolution", (rawRes == 25 || rawRes == 50 || rawRes == 75 || rawRes == 100) ? rawRes : 50);
+            o.put("sightValue", Math.max(0, Math.min(14, readIniInt("PERFORMANCE", "sightValue", 4))));
+            o.put("zVobFarClipZScale", readIniFloat("ENGINE", "zVobFarClipZScale", 1.0f));
+            o.put("texDetailIndex", readIniFloat("INTERNAL", "texDetailIndex", 1.0f));
+            o.put("shadows", sanitizeShadow(readIniInt("MOBILE", "shadows", 256)));
+            int rawFps = readIniInt("MOBILE", "fps", 30);
+            o.put("fps", (rawFps == 30 || rawFps == 45 || rawFps == 60) ? rawFps : 30);
+            o.put("effects", readIniInt("MOBILE", "effects", 0) != 0 ? 1 : 0);
+            o.put("reflections", readIniInt("MOBILE", "reflections", 1) != 0 ? 1 : 0);
+            o.put("zEnvMappingEnabled", readIniInt("ENGINE", "zEnvMappingEnabled", 1) != 0 ? 1 : 0);
+            o.put("zCloudShadowScale", readIniInt("ENGINE", "zCloudShadowScale", 0) != 0 ? 1 : 0);
+            o.put("zWindEnabled", readIniInt("ENGINE", "zWindEnabled", 1) != 0 ? 1 : 0);
+            o.put("zWaterAniEnabled", readIniInt("ENGINE", "zWaterAniEnabled", 1) != 0 ? 1 : 0);
+            o.put("zFogRadial", readIniInt("RENDERER_D3D", "zFogRadial", 1) != 0 ? 1 : 0);
+            o.put("rain", Math.max(0, Math.min(3, readIniInt("MOBILE", "rain", 2))));
+            o.put("wetground", Math.max(0, Math.min(2, readIniInt("MOBILE", "wetground", 2))));
+            o.put("zVidBrightness", readIniFloat("VIDEO", "zVidBrightness", 0.5f));
+            o.put("zVidGamma", readIniFloat("VIDEO", "zVidGamma", 0.5f));
+            o.put("subTitles", readIniInt("GAME", "subTitles", 1) != 0 ? 1 : 0);
+            o.put("subTitlesPlayer", readIniInt("GAME", "subTitlesPlayer", 1) != 0 ? 1 : 0);
+            int rawCsz = readIniInt("MOBILE", "chatsize", 100);
+            o.put("chatsize", (rawCsz >= 70 && rawCsz <= 150) ? rawCsz : 100);
+            int rawBtn = readIniInt("MOBILE", "buttons", 120);
+            o.put("buttons", (rawBtn >= 60 && rawBtn <= 140) ? rawBtn : 120);
+            int rawOpa = readIniInt("MOBILE", "opacity", 100);
+            o.put("opacity", (rawOpa >= 20 && rawOpa <= 100) ? rawOpa : 100);
+            int rawSens = readIniInt("MOBILE", "sensitivity", 100);
+            o.put("sensitivity", (rawSens >= 60 && rawSens <= 180) ? rawSens : 100);
+            o.put("vibration", readIniInt("MOBILE", "vibration", 1) != 0 ? 1 : 0);
+            int rawGui = readIniInt("MOBILE", "gui", 100);
+            o.put("gui", (rawGui >= 60 && rawGui <= 160) ? rawGui : 100);
+            int rawDlg = readIniInt("MOBILE", "dialogsize", 90);
+            o.put("dialogsize", (rawDlg >= 50 && rawDlg <= 150) ? rawDlg : 90);
+            o.put("strafe", readIniInt("MOBILE", "strafe", 1) != 0 ? 1 : 0);
+            o.put("autolock", readIniInt("MOBILE", "autolock", 0) != 0 ? 1 : 0);
+            o.put("soundEnabled", readIniInt("SOUND", "soundEnabled", 1) != 0 ? 1 : 0);
+            o.put("soundVolume", Math.round(Math.max(0f, Math.min(1f, readIniFloat("SOUND", "soundVolume", 0.5f))) * 100f));
+            o.put("musicEnabled", readIniInt("SOUND", "musicEnabled", 1) != 0 ? 1 : 0);
+            o.put("musicVolume", Math.round(Math.max(0f, Math.min(1f, readIniFloat("SOUND", "musicVolume", 0.5f))) * 100f));
+            o.put("server", prefs != null ? prefs.getString("rather_server", DEFAULT_SERVER) : DEFAULT_SERVER);
+            File root = gameRoot();
+            boolean ready = isInstallation(root);
+            o.put("folderReady", ready);
+            o.put("folderPath", ready && root != null ? root.getAbsolutePath() : "Не выбрана");
+            boolean gpuSup = GpuDriver.supported();
+            GpuDriver.Driver sel = gpuSup ? GpuDriver.selected(this) : null;
+            o.put("gpuDriverSupported", gpuSup);
+            o.put("gpuDriverTitle", sel != null ? sel.title() : "Драйвер телефона (по умолчанию)");
+            return o.toString();
+        } catch (Throwable ignored) {
+            return "{}";
+        }
+    }
+
+    private void pushSettingsToWeb() {
+        final WebView wv = webView;
+        if (wv == null) return;
+        final String js = "window.RatherUI && window.RatherUI.applySettings(" + JSONObject.quote(buildSettingsJson()) + ");";
+        runOnUiThread(() -> {
+            if (webView != null && !isActivityDead()) {
+                try { webView.evaluateJavascript(js, null); } catch (Throwable ignored) {}
+            }
+        });
     }
 
     private String buildServerStatusJson() {
@@ -461,6 +707,64 @@ public final class LauncherActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String getSettingsJson() {
+            return buildSettingsJson();
+        }
+
+        @JavascriptInterface
+        public String setSetting(String section, String key, String value) {
+            if (section == null || key == null || value == null) return buildSettingsJson();
+            String sec = section.trim();
+            String k = key.trim();
+            String v = value.trim();
+            boolean isGfx = "PERFORMANCE".equalsIgnoreCase(sec)
+                    || "ENGINE".equalsIgnoreCase(sec)
+                    || "INTERNAL".equalsIgnoreCase(sec)
+                    || "RENDERER_D3D".equalsIgnoreCase(sec)
+                    || ("MOBILE".equalsIgnoreCase(sec) && (
+                        "resolution".equalsIgnoreCase(k)
+                        || "shadows".equalsIgnoreCase(k)
+                        || "effects".equalsIgnoreCase(k)
+                        || "fps".equalsIgnoreCase(k)
+                        || "reflections".equalsIgnoreCase(k)
+                        || "rain".equalsIgnoreCase(k)
+                        || "wetground".equalsIgnoreCase(k)));
+            if (isGfx && isSafeModeEnabled()) {
+                writeIniInt("MOBILE", "version", 12);
+                writeIniInt("MOBILE", "safemode", 0);
+            }
+            writeIniStr(sec, k, v);
+            updateFallbackStatus();
+            return buildSettingsJson();
+        }
+
+        @JavascriptInterface
+        public String setSafeMode(boolean enable) {
+            applySafeMode(enable);
+            return buildSettingsJson();
+        }
+
+        @JavascriptInterface
+        public String saveServer(String rawServer) {
+            String srv = rawServer != null ? rawServer.trim() : "";
+            if (!srv.isEmpty() && prefs != null) {
+                prefs.edit().putString("rather_server", srv).apply();
+                fetchServerStatusAsync();
+            }
+            return buildSettingsJson();
+        }
+
+        @JavascriptInterface
+        public void openGpuDriver() {
+            runOnUiThread(LauncherActivity.this::showGpuDriver);
+        }
+
+        @JavascriptInterface
+        public void openMods() {
+            runOnUiThread(() -> startActivity(new Intent(LauncherActivity.this, ModsActivity.class)));
+        }
+
+        @JavascriptInterface
         public void setNick(String raw) {
             String clean = sanitizeNick(raw);
             currentNick = clean;
@@ -488,23 +792,10 @@ public final class LauncherActivity extends Activity {
         public void play(String rawNick) {
             runOnUiThread(() -> launchGame(rawNick));
         }
-
-        @JavascriptInterface
-        public boolean toggleMusic() {
-            bgmMuted = !bgmMuted;
-            if (prefs != null) {
-                prefs.edit().putBoolean("rather_bgm_muted", bgmMuted).apply();
-            }
-            runOnUiThread(() -> {
-                if (bgmMuted) pauseBgm();
-                else startBgmIfAllowed();
-            });
-            return bgmMuted;
-        }
     }
 
     private void startBgmIfAllowed() {
-        if (bgmMuted || !activityResumed || isActivityDead()) return;
+        if (!activityResumed || isActivityDead()) return;
         try {
             if (bgmPlayer != null) {
                 if (bgmPrepared && !bgmPlayer.isPlaying()) {
@@ -540,14 +831,14 @@ public final class LauncherActivity extends Activity {
             }
 
             mp.setLooping(true);
-            mp.setVolume(0.32f, 0.32f);
+            mp.setVolume(0.15f, 0.15f);
             mp.setOnErrorListener((player, what, extra) -> {
                 releaseBgm();
                 return true;
             });
             mp.setOnPreparedListener(player -> {
                 bgmPrepared = true;
-                if (!bgmMuted && activityResumed && !isActivityDead() && player == bgmPlayer) {
+                if (activityResumed && !isActivityDead() && player == bgmPlayer) {
                     try { player.start(); } catch (Throwable ignored) {}
                 }
             });
@@ -608,6 +899,10 @@ public final class LauncherActivity extends Activity {
         }
         currentNick = nick;
 
+        if (!serverOnline) {
+            Toast.makeText(this, "Сервер сейчас недоступен. Попробуйте позже.", Toast.LENGTH_SHORT).show();
+            return;
+        }
         if (serverOnline && serverMaintenance) {
             themedDialog("Технические работы")
                     .setMessage("На сервере Rather RP сейчас идут технические работы. Попробуйте зайти позже.")
@@ -670,6 +965,7 @@ public final class LauncherActivity extends Activity {
         gameIntent.putExtra("rather_nick", nick);
         gameIntent.putExtra("rather_server", srv);
         gameIntent.putExtra("rather_ini_path", activeIni.getAbsolutePath());
+        pauseBgVideo();
         pauseBgm();
         startActivity(gameIntent);
     }
@@ -1302,8 +1598,28 @@ public final class LauncherActivity extends Activity {
         }
     }
 
+    private static boolean hasVisibleSubdirs(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File[] children = dir.listFiles();
+        if (children == null) return false;
+        for (File f : children) {
+            if (f != null && f.isDirectory() && !f.isHidden()) return true;
+        }
+        return false;
+    }
+
     private void showFolderPicker() {
-        final File[] current = {Environment.getExternalStorageDirectory()};
+        final File envRoot = Environment.getExternalStorageDirectory();
+        final File primaryRoot = new File("/storage/emulated/0");
+        final boolean isClonedEnv = envRoot != null
+                && envRoot.getAbsolutePath().contains("/emulated/")
+                && !envRoot.getAbsolutePath().endsWith("/emulated/0");
+        File startDir = envRoot != null ? envRoot : primaryRoot;
+        if ((isClonedEnv || !hasVisibleSubdirs(startDir)) && hasVisibleSubdirs(primaryRoot)) {
+            startDir = primaryRoot;
+        }
+
+        final File[] current = {startDir};
         final File[] parent = {null};
         final List<File> entries = new ArrayList<>();
 
@@ -1314,11 +1630,36 @@ public final class LauncherActivity extends Activity {
         final TextView path = new TextView(this);
         path.setTextSize(12.5f);
         path.setTextColor(COL_MUTED);
-        path.setPadding(0, 0, 0, dp(8));
+        path.setPadding(0, 0, 0, dp(6));
         layout.addView(path);
 
+        final TextView cloneHint = new TextView(this);
+        cloneHint.setTextSize(11.5f);
+        cloneHint.setTextColor(COL_WARN);
+        cloneHint.setPadding(0, 0, 0, dp(8));
+        cloneHint.setVisibility(View.GONE);
+        layout.addView(cloneHint);
+
+        LinearLayout quickBar = new LinearLayout(this);
+        quickBar.setOrientation(LinearLayout.HORIZONTAL);
+        quickBar.setPadding(0, 0, 0, dp(6));
+        Button btnZero = new Button(this);
+        btnZero.setText("Память (/0)");
+        btnZero.setTextSize(11f);
+        Button btnEnv = new Button(this);
+        btnEnv.setText("Текущая");
+        btnEnv.setTextSize(11f);
+        Button btnManual = new Button(this);
+        btnManual.setText("Ввести путь");
+        btnManual.setTextSize(11f);
+        LinearLayout.LayoutParams qLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        quickBar.addView(btnZero, qLp);
+        quickBar.addView(btnEnv, qLp);
+        quickBar.addView(btnManual, qLp);
+        layout.addView(quickBar);
+
         final ListView list = new ListView(this);
-        layout.addView(list, new LinearLayout.LayoutParams(-1, dp(210)));
+        layout.addView(list, new LinearLayout.LayoutParams(-1, dp(200)));
 
         final ArrayAdapter<File> adapter = new ArrayAdapter<File>(this, android.R.layout.simple_list_item_1, entries) {
             @Override
@@ -1341,15 +1682,62 @@ public final class LauncherActivity extends Activity {
             parent[0] = dir.getParentFile();
             if (parent[0] != null) entries.add(parent[0]);
             File[] children = dir.listFiles();
+            int dirCount = 0;
             if (children != null) {
                 Arrays.sort(children, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
                 for (File f : children) {
-                    if (f.isDirectory() && !f.isHidden()) entries.add(f);
+                    if (f.isDirectory() && !f.isHidden()) {
+                        entries.add(f);
+                        dirCount++;
+                    }
                 }
+            }
+            if (dirCount == 0 && !isInstallation(dir)) {
+                if (isClonedEnv || dir.getAbsolutePath().contains("/emulated/999")) {
+                    cloneHint.setText("Клон-профиль Android (emulated/999) изолирует память от /emulated/0. Нажми «Память (/0)», «Ввести путь» или скопируй папку Gothic2 в память клона.");
+                } else {
+                    cloneHint.setText("В этой папке нет доступных подпапок. Проверь разрешение «Доступ ко всем файлам» или нажми «Ввести путь».");
+                }
+                cloneHint.setVisibility(View.VISIBLE);
+            } else {
+                cloneHint.setVisibility(View.GONE);
             }
             adapter.notifyDataSetChanged();
             list.setSelection(0);
         };
+
+        btnZero.setOnClickListener(v -> {
+            current[0] = primaryRoot;
+            show.run();
+        });
+        btnEnv.setOnClickListener(v -> {
+            current[0] = envRoot != null ? envRoot : primaryRoot;
+            show.run();
+        });
+        btnManual.setOnClickListener(v -> {
+            final EditText input = new EditText(this);
+            input.setSingleLine(true);
+            input.setTextColor(COL_TEXT);
+            input.setText(current[0].getAbsolutePath());
+            input.setPadding(dp(18), dp(12), dp(18), dp(12));
+            themedDialog("Путь к папке Gothic II")
+                    .setView(input)
+                    .setPositiveButton("Перейти", (d, w) -> {
+                        String raw = input.getText().toString().trim();
+                        if (!raw.isEmpty()) {
+                            File target = new File(raw);
+                            if (target.exists() && target.isDirectory()) {
+                                current[0] = target;
+                                show.run();
+                            } else {
+                                Toast.makeText(this, "Папка не найдена или недоступна из клон-профиля.", Toast.LENGTH_LONG).show();
+                            }
+                        }
+                    })
+                    .setNegativeButton("Отмена", null)
+                    .show();
+        });
+
         list.setOnItemClickListener((p, v, position, id) -> {
             current[0] = entries.get(position);
             show.run();
@@ -1374,6 +1762,7 @@ public final class LauncherActivity extends Activity {
             ensureFirstRunIni();
             dialog.dismiss();
             refreshStatus();
+            pushSettingsToWeb();
         });
         show.run();
     }
@@ -1423,6 +1812,7 @@ public final class LauncherActivity extends Activity {
                 .setView(scroll)
                 .setPositiveButton("OK", (d, w) -> {
                     GpuDriver.select(this, choice[0] == 0 ? null : list.get(choice[0] - 1));
+                    pushSettingsToWeb();
                     Toast.makeText(this, "Применится при следующем запуске.", Toast.LENGTH_SHORT).show();
                 })
                 .setNeutralButton("Добавить (.zip)", (d, w) -> {
