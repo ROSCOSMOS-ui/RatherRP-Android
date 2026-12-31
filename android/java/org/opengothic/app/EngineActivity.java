@@ -56,12 +56,6 @@ abstract class EngineActivity extends NativeActivity {
     }
 
     @Override
-    protected void onPause() {
-        RatherBridge.closeChatOverlay(this);
-        super.onPause();
-    }
-
-    @Override
     public boolean dispatchTouchEvent(MotionEvent event) {
         // When the in-window Rather RP chat bar is open, let Java handle touches (scroll arrows, input, send) without freezing rendering.
         if (RatherBridge.isChatOverlayOpen())
@@ -98,6 +92,7 @@ abstract class EngineActivity extends NativeActivity {
 
     @Override
     protected void onPause() {
+        RatherBridge.closeChatOverlay(this);
         LifecycleLog.note("onPause, finishing " + isFinishing());
         super.onPause();
     }

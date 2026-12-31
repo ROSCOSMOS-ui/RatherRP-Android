@@ -118,6 +118,7 @@ static void drawRatherNametags(float sw, float sh) {
   auto vp = cam->viewProj();
   ImDrawList* dl = ImGui::GetBackgroundDrawList();
   ImFont* font = ImGui::GetFont();
+  if(!font) return;
   const float baseFontPx = std::clamp(sh * 0.0185f, 13.5f, 20.f);
   for(const auto& tg : tags) {
     if(tg.name.empty() && tg.bubble.empty()) continue;
